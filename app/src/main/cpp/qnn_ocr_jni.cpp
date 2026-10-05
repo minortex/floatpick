@@ -33,6 +33,8 @@ constexpr int REC_CLASSES = 18710;
 constexpr int REC_WIDTHS[4] = {160, 320, 640, 960};
 
 struct OcrHandle {
+    void* htpLib = nullptr;
+    void* sysLib = nullptr;
     const QnnInterface_t* qnn = nullptr;
     const QnnSystemInterface_t* sys = nullptr;
     Qnn_LogHandle_t log = nullptr;
@@ -217,9 +219,36 @@ bool executeGraph(OcrHandle* h, Qnn_GraphHandle_t graph, uint32_t inId, const ch
 }
 
 bool initInterface(OcrHandle* h) {
+    // Qualcomm recommends dlopen'ing the backend explicitly instead of linking it
+    // as a load-time dependency. libQnnHtp.so itself locates the arch-specific
+    // libQnnHtpVxxStub.so from its own directory (the app's nativeLibraryDir).
+    h->htpLib = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL);
+    if (h->htpLib == nullptr) {
+        LOGE("dlopen libQnnHtp.so failed: %s", dlerror());
+        return false;
+    }
+    auto getProviders = reinterpret_cast<Qnn_ErrorHandle_t (*)(const QnnInterface_t***, uint32_t*)>(
+            dlsym(h->htpLib, "QnnInterface_getProviders"));
+    if (getProviders == nullptr) {
+        LOGE("dlsym QnnInterface_getProviders failed: %s", dlerror());
+        return false;
+    }
+
+    h->sysLib = dlopen("libQnnSystem.so", RTLD_NOW | RTLD_LOCAL);
+    if (h->sysLib == nullptr) {
+        LOGE("dlopen libQnnSystem.so failed: %s", dlerror());
+        return false;
+    }
+    auto getSysProviders = reinterpret_cast<Qnn_ErrorHandle_t (*)(const QnnSystemInterface_t***, uint32_t*)>(
+            dlsym(h->sysLib, "QnnSystemInterface_getProviders"));
+    if (getSysProviders == nullptr) {
+        LOGE("dlsym QnnSystemInterface_getProviders failed: %s", dlerror());
+        return false;
+    }
+
     const QnnInterface_t** providers = nullptr;
     uint32_t count = 0;
-    if (QnnInterface_getProviders(&providers, &count) != QNN_SUCCESS || count == 0) {
+    if (getProviders(&providers, &count) != QNN_SUCCESS || count == 0 || providers == nullptr) {
         LOGE("QnnInterface_getProviders failed");
         return false;
     }
@@ -227,7 +256,7 @@ bool initInterface(OcrHandle* h) {
 
     const QnnSystemInterface_t** sysProviders = nullptr;
     uint32_t sysCount = 0;
-    if (QnnSystemInterface_getProviders(&sysProviders, &sysCount) != QNN_SUCCESS || sysCount == 0) {
+    if (getSysProviders(&sysProviders, &sysCount) != QNN_SUCCESS || sysCount == 0 || sysProviders == nullptr) {
         LOGE("QnnSystemInterface_getProviders failed");
         return false;
     }
@@ -256,6 +285,8 @@ void releaseHandle(OcrHandle* h) {
     if (h->qnn && h->device) h->qnn->QNN_INTERFACE_VER_NAME.deviceFree(h->device);
     if (h->qnn && h->backend) h->qnn->QNN_INTERFACE_VER_NAME.backendFree(h->backend);
     if (h->qnn && h->log) h->qnn->QNN_INTERFACE_VER_NAME.logFree(h->log);
+    if (h->sysLib) dlclose(h->sysLib);
+    if (h->htpLib) dlclose(h->htpLib);
     delete h;
 }
 

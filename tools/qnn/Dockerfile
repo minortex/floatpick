@@ -1,4 +1,4 @@
-# Toolchain for converting PP-OCRv6 ONNX -> QNN context binary for HTP v79 (SM8750).
+# Toolchain for converting PP-OCRv6 ONNX -> per-arch QNN HTP context binaries (v68..v81).
 # Base image mirrors Qualcomm's own qidk qairt_docker (ubuntu 22.04 + python 3.10).
 FROM ubuntu:22.04
 

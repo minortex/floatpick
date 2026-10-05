@@ -117,6 +117,30 @@ class BallSettingsActivity : ComponentActivity() {
 
 // ---------------------------------------------------------------- 取词
 
+private val HTP_ARCH_NAMES = mapOf(
+    "v68" to "骁龙 888 / 778G",
+    "v69" to "骁龙 8 Gen 1 / 8+ Gen 1",
+    "v73" to "骁龙 8 Gen 2 / 8s Gen 3",
+    "v75" to "骁龙 8 Gen 3",
+    "v79" to "骁龙 8 Elite",
+    "v81" to "骁龙 8 Elite Gen 5",
+)
+
+private fun ocrSupportText(info: OcrHardware.OcrDeviceInfo, support: OcrHardware.OcrSupport): String {
+    val arch = info.htpArch
+    val name = HTP_ARCH_NAMES[arch] ?: arch
+    return when (support) {
+        OcrHardware.OcrSupport.SUPPORTED ->
+            "无障碍取不到文字时截图识别。当前安装包适配 HTP $arch（$name）"
+        OcrHardware.OcrSupport.WRONG_FLAVOR -> {
+            val need = info.deviceArch ?: "其它"
+            "此机型需要 $need 版本，请安装对应的 APK"
+        }
+        OcrHardware.OcrSupport.UNKNOWN_DEVICE ->
+            "无法识别此机型，OCR 已停用（机型: ${info.identifiers.joinToString("/").ifEmpty { "未知" }}）"
+    }
+}
+
 class PickSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -128,6 +152,8 @@ class PickSettingsActivity : ComponentActivity() {
                 var ocr by remember { mutableStateOf(Prefs.ocrEnabled(ctx)) }
                 var width by remember { mutableIntStateOf(Prefs.popupWidthPct(ctx)) }
                 var maxHeight by remember { mutableIntStateOf(Prefs.popupMaxHeightDp(ctx)) }
+                val ocrInfo = remember { OcrHardware.info() }
+                val ocrSupport = remember { OcrHardware.support() }
                 SettingsScaffold(title = "取词", onBack = { finish() }) {
                     SectionTitle("行为")
                     SettingsCard {
@@ -143,10 +169,10 @@ class PickSettingsActivity : ComponentActivity() {
                         )
                         SettingSwitchRow(
                             title = "OCR 兜底识别",
-                            supportingText = "无障碍取不到文字时截图识别。当前仅适配骁龙 8 Elite",
+                            supportingText = ocrSupportText(ocrInfo, ocrSupport),
                             icon = Icons.Rounded.Search,
                             checked = ocr,
-                            enabled = OcrHardware.isSupported(),
+                            enabled = ocrSupport == OcrHardware.OcrSupport.SUPPORTED,
                             onCheckedChange = {
                                 ocr = it
                                 Prefs.get(ctx).edit().putBoolean(Prefs.OCR_ENABLED, it).apply()

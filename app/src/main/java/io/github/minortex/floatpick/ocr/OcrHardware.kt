@@ -1,34 +1,112 @@
 package io.github.minortex.floatpick.ocr
 
 import android.os.Build
+import io.github.minortex.floatpick.BuildConfig
+import java.io.File
 
 /**
- * QNN / PP-OCRv6 目前只针对骁龙 8 Elite（SM8750 / Hexagon v79）编译。
+ * 每个 APK flavor 只带一种 Hexagon 架构（[BuildConfig.HTP_ARCH]）的 QNN
+ * Stub/Skel 与 context binary。装错版本时 QNN 初始化会失败，甚至可能 native
+ * 崩溃，所以这里用机型串做一次保守预检：只有明确命中当前包架构的设备才允许
+ * 加载引擎。
  *
- * 在其它 SoC 上，QNN HTP 初始化可能失败（可捕获），也可能直接 native 崩溃
- * （SIGSEGV 之类，Java 侧 try/catch 救不回来，会连带整个进程一起挂）。
- * 所以这里用 SoC 型号做一次保守预检：只有明确命中的设备才允许加载引擎。
- *
- * 要支持新 SoC，往 [SUPPORTED_SOC] 里加对应型号（小写、子串匹配）即可。
+ * 命中不了（未知机型）时也不放行 —— 保持"宁可不识别，也别把进程搞崩"的
+ * 策略；[info] 会带上识别到的机型串，方便用户反馈后补表。
  */
 object OcrHardware {
 
-    private val SUPPORTED_SOC = listOf("sm8750")
+    enum class OcrSupport {
+        /** 当前 APK 的架构与本机一致，可以加载 OCR。 */
+        SUPPORTED,
 
-    /** 当前设备是否在 OCR 支持列表里。 */
-    fun isSupported(): Boolean {
-        val soc = socModel().lowercase()
-        if (soc.isEmpty()) return false
-        return SUPPORTED_SOC.any { soc.contains(it) }
+        /** 本机架构已知，但和当前 APK 不一致 —— 用户装错了版本。 */
+        WRONG_FLAVOR,
+
+        /** 无法识别本机架构。 */
+        UNKNOWN_DEVICE,
     }
 
-    private fun socModel(): String {
-        // SOC_MODEL 需要 API 31；更老的系统退回 HARDWARE / BOARD。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val model = Build.SOC_MODEL
-            if (!model.isNullOrBlank() && model != Build.UNKNOWN) return model
+    data class OcrDeviceInfo(
+        /** 当前 APK 携带的架构，例如 "v73"。 */
+        val htpArch: String,
+        /** 识别出的本机架构，未知时为 null。 */
+        val deviceArch: String?,
+        /** 用于识别机型的原始串，便于排查。 */
+        val identifiers: List<String>,
+    )
+
+    /**
+     * 架构 -> 机型标识（小写子串匹配）。同时包含 SM 型号和平台代号，
+     * 以便覆盖 API < 31（没有 [Build.SOC_MODEL]）的老设备。
+     */
+    private val ARCH_DEVICES: Map<String, List<String>> = linkedMapOf(
+        "v68" to listOf("sm8350", "sm7325", "lahaina", "shima", "sc8280x", "sc7280x"),
+        "v69" to listOf("sm8450", "sm8475", "sm7450", "waipio", "cape", "diwali"),
+        "v73" to listOf("sm8550", "sm8635", "kalama", "crow", "qcs8550", "sc8380xp"),
+        "v75" to listOf("sm8650", "pineapple", "sa8620p"),
+        "v79" to listOf("sm8750"),
+        "v81" to listOf("sm8850", "sm8845", "sc8480xp"),
+    )
+
+    /** 当前 APK 携带的 HTP 架构。 */
+    fun htpArch(): String = BuildConfig.HTP_ARCH
+
+    /** 当前设备是否能使用本 APK 的 OCR。 */
+    fun isSupported(): Boolean = support() == OcrSupport.SUPPORTED
+
+    /** 当前设备相对本 APK 的支持状态。 */
+    fun support(): OcrSupport = when (deviceArch()) {
+        null -> OcrSupport.UNKNOWN_DEVICE
+        BuildConfig.HTP_ARCH -> OcrSupport.SUPPORTED
+        else -> OcrSupport.WRONG_FLAVOR
+    }
+
+    /** 诊断信息，用于设置页展示与问题反馈。 */
+    fun info(): OcrDeviceInfo = OcrDeviceInfo(
+        htpArch = BuildConfig.HTP_ARCH,
+        deviceArch = deviceArch(),
+        identifiers = identifiers(),
+    )
+
+    /** 本机所属架构，未知时返回 null。 */
+    fun deviceArch(): String? {
+        val ids = identifiers()
+        for ((arch, patterns) in ARCH_DEVICES) {
+            if (ids.any { id -> patterns.any { pattern -> id.contains(pattern) } }) return arch
         }
-        if (!Build.HARDWARE.isNullOrBlank() && Build.HARDWARE != Build.UNKNOWN) return Build.HARDWARE
-        return Build.BOARD.orEmpty()
+        return null
     }
+
+    /** 收集所有可能带机型的串，全部小写、去重、去掉无意义值。 */
+    private fun identifiers(): List<String> {
+        val out = ArrayList<String>(8)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            addIdentifier(out, Build.SOC_MODEL)
+        }
+        addIdentifier(out, Build.HARDWARE)
+        addIdentifier(out, Build.BOARD)
+        addIdentifier(out, systemProperty("ro.board.platform"))
+        addIdentifier(out, systemProperty("ro.soc.model"))
+        addIdentifier(out, readSysFile("/sys/devices/soc0/machine"))
+        addIdentifier(out, readSysFile("/sys/devices/soc0/soc_id"))
+        return out
+    }
+
+    private fun addIdentifier(out: MutableList<String>, raw: String?) {
+        val v = raw?.trim()?.lowercase().orEmpty()
+        if (v.isEmpty() || v == Build.UNKNOWN.lowercase()) return
+        if (!out.contains(v)) out.add(v)
+    }
+
+    private fun systemProperty(key: String): String? = runCatching {
+        val cls = Class.forName("android.os.SystemProperties")
+        val get = cls.getMethod("get", String::class.java)
+        get.invoke(null, key) as? String
+    }.getOrNull()
+
+    private fun readSysFile(path: String): String? = runCatching {
+        val f = File(path)
+        if (!f.canRead()) return@runCatching null
+        f.readText()
+    }.getOrNull()
 }

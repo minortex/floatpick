@@ -33,9 +33,13 @@ modules）链接/组合以产生可执行文件，无论这些独立模块采用
 ## 1. Qualcomm QNN / QAIRT（专有软件）
 
 **组件 / Component:** Qualcomm AI Engine Direct (QNN), part of the Qualcomm AI Runtime (QAIRT)
-**版本 / Version:** 2.47.0.260601
-**使用方式 / Usage:** QNN 运行库（`libQnnHtp.so`、`libQnnSystem.so`、`libQnnHtpV79Stub.so`、`libQnnHtpV79Skel.so`）
-仅以 object code 形式内嵌于本应用；PP-OCRv6 ONNX 模型经 QAIRT 工具链转换为 QNN context binary（`ppocrv6_s.bin`）。
+**版本 / Version:** 运行库来自 Maven `com.qualcomm.qti:qnn-runtime:2.47.0`；
+模型转换使用 QAIRT SDK 2.47.0.260601。
+**使用方式 / Usage:** QNN 运行库仅以 object code 形式内嵌于本应用。所有 flavor 都包含
+`libQnnHtp.so`、`libQnnSystem.so`；每个 flavor 只包含与其 Hexagon 架构匹配的一组
+`libQnnHtpV{68,69,73,75,79,81}Stub.so` + `libQnnHtpV{68,69,73,75,79,81}Skel.so`。
+PP-OCRv6 ONNX 模型经 QAIRT 工具链按架构分别转换为 QNN context binary
+（`app/src/<arch>/assets/ppocrv6_s.bin`）。
 
 **许可 / License:** Qualcomm AI Stack License（专有，非开源 / Proprietary, not open source）
 
@@ -72,7 +76,7 @@ libc++、protobuf、TensorFlow、PyTorch、TVM、safetensors、tiktoken 等）�
 - PP-OCRv6 small det ONNX 模型 — `PaddlePaddle/PP-OCRv6_small_det_onnx`（HuggingFace）
 - PP-OCRv6 small rec ONNX 模型 — `PaddlePaddle/PP-OCRv6_small_rec_onnx`（HuggingFace）
 - PP-OCRv6 字典 — `wanghanmin/simple_ppocr6`（GitHub）
-- 衍生文件：QNN context binary `app/src/main/assets/ppocrv6_s.bin`
+- 衍生文件：QNN context binary `app/src/<arch>/assets/ppocrv6_s.bin`（每个架构一份）
 
 **许可 / License:** Apache License 2.0
 
@@ -80,7 +84,7 @@ libc++、protobuf、TensorFlow、PyTorch、TVM、safetensors、tiktoken 等）�
 
 **修改说明 / Modifications:** 本应用对原始模型做了以下修改，并据此生成衍生文件：
 1. 固定 ONNX 图输入 shape（det: 1x3x960x960；rec: 1x3x48x{160,320,640,960}）；
-2. 经 Qualcomm QAIRT 工具链转换为 QNN context binary（`ppocrv6_s.bin`），供 Hexagon HTP 推理使用。
+2. 经 Qualcomm QAIRT 工具链按 Hexagon 架构分别转换为 QNN context binary（`ppocrv6_s.bin`），供 HTP 推理使用。
 
 **完整许可全文 / Full license text:**
 - 官方链接 / Official: https://www.apache.org/licenses/LICENSE-2.0

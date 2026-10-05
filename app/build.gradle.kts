@@ -33,6 +33,11 @@ val hasReleaseSigning = releaseStoreFile?.exists() == true &&
     keystoreProp("keyAlias") != null &&
     keystoreProp("keyPassword") != null
 
+// Hexagon HTP architectures we ship as separate APK flavors.
+// Each flavor bundles exactly one libQnnHtpVxx{Stub,Skel}.so plus a context
+// binary compiled for that arch, so the runtime never has to pick between them.
+val htpArchs = listOf("v68", "v69", "v73", "v75", "v79", "v81")
+
 android {
     namespace = "io.github.minortex.floatpick"
     compileSdk = 36
@@ -48,9 +53,23 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
+            }
+        }
+    }
+
+    // One APK per Hexagon arch. Same applicationId so any flavor can update any
+    // other; the file name / versionNameSuffix tells the user which to install.
+    flavorDimensions += "htp"
+    productFlavors {
+        for (arch in htpArchs) {
+            create(arch) {
+                dimension = "htp"
+                versionNameSuffix = "-$arch"
+                buildConfigField("String", "HTP_ARCH", "\"$arch\"")
             }
         }
     }
@@ -107,6 +126,27 @@ android {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        val arch = variant.flavorName ?: return@onVariants
+        if (arch.isNotEmpty()) {
+            val excludes = mutableListOf(
+                // Not needed at inference time, and libQnnHtpPrepare.so alone is ~86MB.
+                "**/libQnnHtpPrepare.so",
+                "**/libQnnDsp*.so",
+                "**/libQnnGpu.so",
+            )
+            for (other in htpArchs) {
+                if (other == arch) continue
+                val suffix = other.removePrefix("v")
+                excludes += "**/libQnnHtpV${suffix}Stub.so"
+                excludes += "**/libQnnHtpV${suffix}Skel.so"
+            }
+            variant.packaging.jniLibs.excludes.addAll(excludes)
+        }
+    }
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
@@ -115,5 +155,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.core:core-ktx:1.16.0")
 
+    // Official QNN runtime AAR: libQnnHtp/libQnnSystem + V68..V81 Stub/Skel.
+    implementation("com.qualcomm.qti:qnn-runtime:2.47.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
