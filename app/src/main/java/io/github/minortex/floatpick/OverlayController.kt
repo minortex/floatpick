@@ -811,14 +811,12 @@ class OverlayController(private val ctx: Context) {
     /**
      * Independent crosshair placement.
      *
-     * The ball center is treated as the current finger proxy. The crosshair is
-     * placed at a clearance radius from the ball in the upper-left /
-     * upper-right direction, then simply clamped to the screen edges: once it
-     * reaches an edge it sticks there instead of rotating back around the ball.
+     * 指针默认固定在悬浮球的左上（相对位置固定，球怎么动就平移跟着）。
+     * 只有"指针自己"越过屏幕横向 50% / 纵向 90% 后，才开始一段连续过渡：
+     * 用 smoothstep 在过渡区间内把偏移从 -offset 平滑推到 +offset（左上 -> 右下），
+     * 所以越过阈值时不会瞬间跳变。判定只用指针位置，悬浮球不参与。
      *
-     * Once the ball reaches the bottom 10% of the screen the radius is dropped
-     * entirely: the crosshair's lowest point is lined up with the ball's bottom
-     * so it can sit right on the bottom edge, while a horizontal offset is kept.
+     * 偏移量先硬编码，方便直接改数值测试（设置里的滑杆已移除）。
      */
     private fun aimPoint(lp: WindowManager.LayoutParams): IntArray {
         val frame = screenRect()
@@ -826,50 +824,42 @@ class OverlayController(private val ctx: Context) {
         val height = frame.height().coerceAtLeast(1)
         val centerX = lp.x + ballSize / 2f
         val centerY = lp.y + ballSize / 2f
+
+        // 指针相对球心的固定偏移（硬编码，方便测试）。
+        val offset = dp(70).toFloat()
+
+        // 水平：球心从屏幕 60% 到"球可移动的最右端"这段，水平偏移
+        // -offset（球左侧）-> +ballSize/4（球右侧）平滑过渡。
+        //
+        // 结束值取 ballSize/4 而不是 +offset：球到最右时指针中心正好落到 width，
+        // 不提前贴边、不浪费球剩下的横向行程；过渡拉长，避免这段过于灵敏。
+        val centerXMax = width - ballSize / 4f
+        val hStart = width * 0.6f
+        val hRaw = ((centerX - hStart) / (centerXMax - hStart)).coerceIn(0f, 1f)
+        val hSmooth = hRaw * hRaw * (3f - 2f * hRaw)
+        val dxEnd = ballSize / 4f
+        val dx = -offset + (offset + dxEnd) * hSmooth
+
+        // 垂直：指针在球上方时，指针自身永远到不了屏幕 90%（球到不了那么低），
+        // 所以用球底作为触发量：球底从屏幕 60% 到 100% 这段，垂直偏移
+        // -offset（球上方）-> +ballSize/2（球下方）平滑过渡。
+        //
+        // 结束值取 ballSize/2 而不是 +offset：球到最底时指针中心正好落到 height，
+        // 不提前撞底、不浪费球剩下的行程；过渡拉长到 40% 屏高，避免这段过于灵敏。
         val ballBottom = lp.y + ballSize
+        val vStart = height * 0.6f
+        val vRaw = ((ballBottom - vStart) / (height - vStart)).coerceIn(0f, 1f)
+        val vSmooth = vRaw * vRaw * (3f - 2f * vRaw)
+        val dyEnd = ballSize / 2f
+        val dy = -offset + (offset + dyEnd) * vSmooth
 
-        // 准星到球心的距离可配置（设置页滑杆）；下限保证不会压到球上。
-        val configured = dp(
-            Prefs.get(ctx).getInt(Prefs.AIM_CLEARANCE_DP, Prefs.AIM_CLEARANCE_DP_DEFAULT)
-        ).toFloat()
-        val clearance = maxOf(configured, ballSize / 2f + dp(6))
-
-        // 留白取 0：夹的是十字中心，中心要能贴到 0 / width / 0 / height，
-        // 否则离屏幕边还差半臂，边缘的字取不到。
-        val minX = 0f
-        val maxX = width.toFloat()
-        val minY = 0f
-        val maxY = height.toFloat()
-
-        fun pack(x: Float, y: Float) = intArrayOf(
-            x.roundToInt().coerceIn(minX.roundToInt(), maxX.roundToInt()),
-            y.roundToInt().coerceIn(minY.roundToInt(), maxY.roundToInt()),
+        val rawX = centerX + dx
+        val rawY = centerY + dy
+        val out = intArrayOf(
+            rawX.roundToInt().coerceIn(0, width),
+            rawY.roundToInt().coerceIn(0, height),
         )
 
-        val atBottom = ballBottom >= height * 0.9f
-        val rawX: Float
-        val rawY: Float
-        if (atBottom) {
-            // 底部 10%：不再强制维持"球心到准星"的半径距离，
-            // 直接把准星中心跟到悬浮球底部，水平方向保留一段距离。
-            val side = if (centerX < width / 2f) -1f else 1f
-            rawX = centerX + side * clearance
-            // 中心跟到球底：球贴屏幕底时中心正好能到 height，取得到最下边的字。
-            rawY = ballBottom.toFloat()
-        } else {
-            // 水平基准方向：左半屏偏左上（够得到左侧）；过中线 smoothstep 缓动到右上，
-            // 这样球在右半屏时准星才够得到屏幕最右侧。225° -> 270° -> 315°。
-            val hRaw = (((centerX / width) - 0.5f) * 2f).coerceIn(0f, 1f)
-            val hProgress = hRaw * hRaw * (3f - 2f * hRaw)
-            val baseAngle = Math.toRadians(225.0 + 90.0 * hProgress)
-            // 直接夹到屏幕边缘，不再绕着球找可用角度，否则贴边时准星会被"弹回来"。
-            rawX = centerX + kotlin.math.cos(baseAngle).toFloat() * clearance
-            rawY = centerY + kotlin.math.sin(baseAngle).toFloat() * clearance
-        }
-        val out = pack(rawX, rawY)
-
-        // 坐标日志：能看到 raw（按方向算出来的理想位置）和 final（夹完屏幕边之后的实际位置）。
-        // 只有坐标变化时才打，避免每帧刷屏。
         if (rawX.roundToInt() != lastAimLogRaw || rawY.roundToInt() != lastAimLogRawY ||
             out[0] != lastAimLogFinal || out[1] != lastAimLogFinalY
         ) {
@@ -879,11 +869,9 @@ class OverlayController(private val ctx: Context) {
             lastAimLogFinalY = out[1]
             Log.d(
                 "FloatPick",
-                "aimPoint branch=${if (atBottom) "bottom" else "normal"}" +
-                    " ball=(${lp.x},${lp.y}) size=$ballSize" +
-                    " screen=(${width}x${height}) clamp=[x ${minX.roundToInt()}..${maxX.roundToInt()}" +
-                    " y ${minY.roundToInt()}..${maxY.roundToInt()}] clearance=$clearance" +
-                    " center=($centerX,$centerY) raw=($rawX,$rawY) final=(${out[0]},${out[1]})",
+                "aimPoint ball=(${lp.x},${lp.y}) size=$ballSize screen=(${width}x${height})" +
+                    " offset=$offset center=($centerX,$centerY)" +
+                    " hRaw=$hRaw vRaw=$vRaw dx=$dx dy=$dy raw=($rawX,$rawY) final=(${out[0]},${out[1]})",
             )
         }
         return out
