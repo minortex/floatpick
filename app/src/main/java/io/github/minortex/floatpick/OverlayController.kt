@@ -804,7 +804,11 @@ class OverlayController(private val ctx: Context) {
         val half = dp(CrosshairView.SIZE_DP) / 2
         val centerX = lp.x + ballSize / 2f
         val centerY = lp.y + ballSize / 2f
-        val clearance = ballSize / 2f + dp(24)
+        // 准星到球心的距离可配置（设置页滑杆）；下限保证不会压到球上。
+        val configured = dp(
+            Prefs.get(ctx).getInt(Prefs.AIM_CLEARANCE_DP, Prefs.AIM_CLEARANCE_DP_DEFAULT)
+        ).toFloat()
+        val clearance = maxOf(configured, ballSize / 2f + dp(6))
         val preferredAngle = Math.toRadians(225.0) // upper-left in screen coordinates
 
         var chosenX = centerX - clearance

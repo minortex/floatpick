@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
                 var ballSizeDp by remember { mutableIntStateOf(prefs.getInt(Prefs.BALL_SIZE_DP, 62)) }
                 var ballAlphaPct by remember { mutableIntStateOf(prefs.getInt(Prefs.BALL_ALPHA_PCT, 92)) }
                 var ballEdgeMarginDp by remember { mutableIntStateOf(prefs.getInt(Prefs.BALL_EDGE_MARGIN_DP, -36)) }
+                var aimClearanceDp by remember { mutableIntStateOf(prefs.getInt(Prefs.AIM_CLEARANCE_DP, Prefs.AIM_CLEARANCE_DP_DEFAULT)) }
                 val status = remember(refreshTick) { readStatus(ctx) }
                 MainScreen(
                     status = status,
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
                     ballSizeDp = ballSizeDp,
                     ballAlphaPct = ballAlphaPct,
                     ballEdgeMarginDp = ballEdgeMarginDp,
+                    aimClearanceDp = aimClearanceDp,
                     onClipboardPopupChange = {
                         clipboardPopup = it
                         prefs.edit().putBoolean(Prefs.CLIPBOARD_POPUP, it).apply()
@@ -132,6 +134,10 @@ class MainActivity : ComponentActivity() {
                     onBallEdgeMarginChange = {
                         ballEdgeMarginDp = it
                         prefs.edit().putInt(Prefs.BALL_EDGE_MARGIN_DP, it).apply()
+                    },
+                    onAimClearanceChange = {
+                        aimClearanceDp = it
+                        prefs.edit().putInt(Prefs.AIM_CLEARANCE_DP, it).apply()
                     },
                     onPopupWidthChange = {
                         popupWidthPct = it
@@ -194,6 +200,7 @@ private fun MainScreen(
     ballSizeDp: Int,
     ballAlphaPct: Int,
     ballEdgeMarginDp: Int,
+    aimClearanceDp: Int,
     onClipboardPopupChange: (Boolean) -> Unit,
     onPickOnDragChange: (Boolean) -> Unit,
     onPickCopyShowClipboardChange: (Boolean) -> Unit,
@@ -207,6 +214,7 @@ private fun MainScreen(
     onBallSizeChange: (Int) -> Unit,
     onBallAlphaChange: (Int) -> Unit,
     onBallEdgeMarginChange: (Int) -> Unit,
+    onAimClearanceChange: (Int) -> Unit,
     onOverlay: () -> Unit,
     onAccessibility: () -> Unit,
     onAppDetails: () -> Unit,
@@ -294,6 +302,16 @@ private fun MainScreen(
                     icon = LocalIcons.Accessibility,
                     checked = pickOnDrag,
                     onCheckedChange = onPickOnDragChange,
+                )
+                SettingSliderRow(
+                    title = "准星离球心距离",
+                    valueText = "${aimClearanceDp}dp",
+                    supportingText = "取词准星中心到悬浮球中心的距离；太小会压到球上",
+                    icon = Icons.Rounded.Search,
+                    value = aimClearanceDp.toFloat(),
+                    onValueChange = { onAimClearanceChange(it.roundToInt()) },
+                    valueRange = 40f..160f,
+                    steps = 23,
                 )
                 SettingSwitchRow(
                     title = "OCR 兜底识别",

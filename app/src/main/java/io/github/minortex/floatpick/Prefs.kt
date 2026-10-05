@@ -44,6 +44,12 @@ object Prefs {
     /** 停靠时离屏幕边的留白(dp)：正=留白，0=贴边，负=嵌入屏内。 */
     const val BALL_EDGE_MARGIN_DP = "ball_edge_margin_dp"
 
+    /** 取词准星中心到悬浮球中心的距离(dp)。 */
+    const val AIM_CLEARANCE_DP = "aim_clearance_dp"
+
+    /** 取词准星离球心距离默认值(dp)。 */
+    const val AIM_CLEARANCE_DP_DEFAULT = 56
+
     /**
      * 悬浮球停靠位置：贴边侧 + y 在可移动区间内的比例。
      * 用比例而不是绝对像素，横竖屏切换 / 换分辨率时都能落在同一边的相同相对位置。
