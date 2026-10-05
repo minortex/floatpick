@@ -2,6 +2,7 @@ package io.github.minortex.floatpick
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.minortex.floatpick.ocr.OcrHardware
 
 object Prefs {
     const val NAME = "floatpick"
@@ -13,9 +14,11 @@ object Prefs {
     const val AUTO_HIDE_MS = "auto_hide_ms"
 
     /**
-     * OCR 兜底开关。当前 QNN / PP-OCR 管线只适配了骁龙 8 Elite，
-     * 其他机型可能崩溃或结果异常，所以默认关闭：
-     * 无障碍取不到文字时直接放弃，不再截图 OCR。
+     * OCR 兜底开关。
+     *
+     * 默认值不是固定值：装了与本机 HTP 架构匹配的 flavor 时默认开启
+     * （无障碍取不到文字就截图走 QNN OCR）；装错版本 / 无法识别的机型默认关闭。
+     * 用户手动拨过开关之后，以用户的选择为准（见 [ocrEnabled]）。
      */
     const val OCR_ENABLED = "ocr_enabled"
     /** 取词弹窗宽度（屏宽百分比）。 */
@@ -73,7 +76,7 @@ object Prefs {
     const val CLIPBOARD_POPUP_DEFAULT = true
     const val PICK_COPY_SHOW_CLIPBOARD_DEFAULT = true
     const val PICK_ON_DRAG_END_DEFAULT = true
-    const val OCR_ENABLED_DEFAULT = false
+    // OCR 默认值随本机架构匹配情况变化，不能是常量；见 ocrEnabled()。
     const val POPUP_WIDTH_PCT_DEFAULT = 92
     const val POPUP_MAX_HEIGHT_DP_DEFAULT = 320
     const val CLIPBOARD_WIDTH_PCT_DEFAULT = 97
@@ -95,8 +98,14 @@ object Prefs {
     fun pickOnDragEnd(ctx: Context): Boolean =
         get(ctx).getBoolean(PICK_ON_DRAG_END, PICK_ON_DRAG_END_DEFAULT)
 
+    /**
+     * OCR 开关：用户没设置过时，架构匹配就默认开启。
+     *
+     * 注意调用方仍应再 `&& OcrHardware.isSupported()`：这样即使用户在装错
+     * 版本的机器上手动把开关拨到 true，也不会真的加载 QNN。
+     */
     fun ocrEnabled(ctx: Context): Boolean =
-        get(ctx).getBoolean(OCR_ENABLED, OCR_ENABLED_DEFAULT)
+        get(ctx).getBoolean(OCR_ENABLED, OcrHardware.isSupported())
 
     fun popupWidthPct(ctx: Context): Int =
         get(ctx).getInt(POPUP_WIDTH_PCT, POPUP_WIDTH_PCT_DEFAULT)

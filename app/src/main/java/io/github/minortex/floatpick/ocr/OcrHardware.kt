@@ -68,17 +68,26 @@ object OcrHardware {
         identifiers = identifiers(),
     )
 
+    // 机型串 / 架构推断结果在整个进程生命周期内不变，缓存起来避免取词热路径
+    // 反复做 SystemProperties 反射 + 读 /sys 文件。
+    private val cachedIdentifiers: List<String> by lazy { collectIdentifiers() }
+    private val cachedDeviceArch: String? by lazy { detectDeviceArch(cachedIdentifiers) }
+
     /** 本机所属架构，未知时返回 null。 */
-    fun deviceArch(): String? {
-        val ids = identifiers()
+    fun deviceArch(): String? = cachedDeviceArch
+
+    private fun detectDeviceArch(ids: List<String>): String? {
         for ((arch, patterns) in ARCH_DEVICES) {
             if (ids.any { id -> patterns.any { pattern -> id.contains(pattern) } }) return arch
         }
         return null
     }
 
+    /** 收集所有可能带机型的串（结果已缓存）。 */
+    private fun identifiers(): List<String> = cachedIdentifiers
+
     /** 收集所有可能带机型的串，全部小写、去重、去掉无意义值。 */
-    private fun identifiers(): List<String> {
+    private fun collectIdentifiers(): List<String> {
         val out = ArrayList<String>(8)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             addIdentifier(out, Build.SOC_MODEL)

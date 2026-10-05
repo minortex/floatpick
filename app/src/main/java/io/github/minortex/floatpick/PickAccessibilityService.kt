@@ -549,7 +549,7 @@ class PickAccessibilityService : AccessibilityService() {
      * 硬件不支持时即便用户开了开关也不加载引擎，直接降级为「截图 + 无障碍文字」。
      */
     private fun ocrEnabled(): Boolean =
-        Prefs.get(this).getBoolean(Prefs.OCR_ENABLED, false) && OcrHardware.isSupported()
+        Prefs.ocrEnabled(this) && OcrHardware.isSupported()
 
     private fun ocrRegion(
         region: Rect,
