@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 取词卡片「复制 / 分享 / 搜图」时，把裁剪图临时写到这里再换成 content:// URI。 -->
+    <cache-path name="share" path="share/" />
+</paths>

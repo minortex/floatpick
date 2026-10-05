@@ -1,0 +1,29 @@
+# Gradle / build outputs
+build/
+app/build/
+.gradle/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.aab
+*.dex
+
+# Local SDK path
+local.properties
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+
+# QNN generated / large binaries (regenerate with tools/qnn)
+app/src/main/jniLibs/
+app/src/main/cpp/qnn_include/
+app/src/main/assets/ppocrv6_s.bin
+tools/qnn/build/
+tools/qnn/build224/
+tools/qnn/models/*.onnx
+tools/qnn/models/*.yml
