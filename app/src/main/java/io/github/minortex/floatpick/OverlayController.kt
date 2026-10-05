@@ -34,6 +34,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.ComposeView
@@ -482,8 +483,7 @@ class OverlayController(private val ctx: Context) {
                     handler.removeCallbacks(enterSelect)
                     handler.removeCallbacks(enterMove)
                     // 长按阈值可配置(默认 0.5s)：按住且基本没动 -> 移动悬浮球分支。
-                    val longPressMs = Prefs.get(ctx)
-                        .getInt(Prefs.BALL_LONG_PRESS_MS, 500)
+                    val longPressMs = Prefs.ballLongPressMs(ctx)
                         .coerceIn(300, 2000)
                     handler.postDelayed(enterMove, longPressMs.toLong())
                     true
@@ -602,7 +602,7 @@ class OverlayController(private val ctx: Context) {
                     }
                     val dt = SystemClock.uptimeMillis() - downAt
                     val tap = !dragging && dt < 280
-                    val pickOnDrag = Prefs.get(ctx).getBoolean(Prefs.PICK_ON_DRAG_END, true)
+                    val pickOnDrag = Prefs.pickOnDragEnd(ctx)
                     if (tap) {
                         hideSelectBox()
                         pickAtBall()
@@ -644,13 +644,13 @@ class OverlayController(private val ctx: Context) {
     }
 
     private fun ballSizePx(): Int =
-        dp(Prefs.get(ctx).getInt(Prefs.BALL_SIZE_DP, 62).coerceIn(32, 80))
+        dp(Prefs.ballSizeDp(ctx).coerceIn(32, 80))
 
     private fun ballAlpha(): Float =
-        Prefs.get(ctx).getInt(Prefs.BALL_ALPHA_PCT, 92).coerceIn(0, 100) / 100f
+        Prefs.ballAlphaPct(ctx).coerceIn(0, 100) / 100f
 
     private fun ballEdgeMarginPx(): Int =
-        dp(Prefs.get(ctx).getInt(Prefs.BALL_EDGE_MARGIN_DP, -36).coerceIn(-60, 40))
+        dp(Prefs.ballEdgeMarginDp(ctx).coerceIn(-60, 40))
 
     private fun applyBallSize() {
         val lp = ballLp ?: return
@@ -1067,7 +1067,7 @@ class OverlayController(private val ctx: Context) {
     }
 
     private fun checkClipboardNow() {
-        if (!Prefs.get(ctx).getBoolean(Prefs.CLIPBOARD_POPUP, true)) return
+        if (!Prefs.clipboardPopup(ctx)) return
         // 我们自己在弹窗里点了"复制"写进去的，不要再弹一次剪贴板。
         if (SystemClock.uptimeMillis() < suppressClipboardUntil) return
         // 有模块把本 App 加入白名单，直接读剪贴板即可，
@@ -1146,6 +1146,8 @@ class OverlayController(private val ctx: Context) {
             setViewTreeSavedStateRegistryOwner(overlayOwner)
             setContent {
                 val data = popupState.value ?: return@setContent
+                // 每次弹出时读一次功能按钮配置（popupId 变化会重新读取）。
+                val actions = remember(data.id) { PopupActionConfig.load(ctx) }
                 FloatPickTheme {
                     PopupCard(
                         popupId = data.id,
@@ -1160,8 +1162,7 @@ class OverlayController(private val ctx: Context) {
                         onCopyText = { value ->
                             // 默认抑制剪贴板监听，避免"取词卡片 + 复制弹窗"叠两层；
                             // 开关打开时就不抑制，让取词复制也弹剪贴板悬浮窗。
-                            val showClip = Prefs.get(ctx)
-                                .getBoolean(Prefs.PICK_COPY_SHOW_CLIPBOARD, true)
+                            val showClip = Prefs.pickCopyShowClipboard(ctx)
                             if (!showClip) {
                                 suppressClipboardUntil = SystemClock.uptimeMillis() + 2500L
                                 lastClipText = value
@@ -1202,6 +1203,7 @@ class OverlayController(private val ctx: Context) {
                         } else {
                             null
                         },
+                        actions = actions,
                         onClose = { dismissPopup() },
                     )
                 }
@@ -1248,17 +1250,12 @@ class OverlayController(private val ctx: Context) {
         ocrText: String? = null,
         recognizing: Boolean = false,
     ) {
-        val autoHideSec = Prefs.get(ctx)
-            .getInt(Prefs.CLIPBOARD_AUTO_HIDE_SEC, 3)
-            .coerceIn(0, 60)
-        val clipboardHeightDp = Prefs.get(ctx)
-            .getInt(Prefs.CLIPBOARD_HEIGHT_DP, 6)
-            .coerceIn(0, 24)
+        val autoHideSec = Prefs.clipboardAutoHideSec(ctx).coerceIn(0, 60)
+        val clipboardHeightDp = Prefs.clipboardHeightDp(ctx).coerceIn(0, 24)
         // 取词卡片文字区最大高度：取设置值，同时不超过屏幕高度的 60%，保证卡片不会顶出屏幕。
         val screen = screenRect()
         val density = resources.displayMetrics.density
-        val maxTextHeightDp = Prefs.get(ctx)
-            .getInt(Prefs.POPUP_MAX_HEIGHT_DP, 320)
+        val maxTextHeightDp = Prefs.popupMaxHeightDp(ctx)
             .coerceIn(120, 800)
             .coerceAtMost((screen.height() * 0.6f / density).toInt().coerceAtLeast(120))
 
@@ -1273,9 +1270,9 @@ class OverlayController(private val ctx: Context) {
         val windowW = screen.width()
         val pad = dp(POPUP_SHADOW_PADDING_DP)
         val pct = (if (fromClipboard) {
-            Prefs.get(ctx).getInt(Prefs.CLIPBOARD_WIDTH_PCT, 97)
+            Prefs.clipboardWidthPct(ctx)
         } else {
-            Prefs.get(ctx).getInt(Prefs.POPUP_WIDTH_PCT, 92)
+            Prefs.popupWidthPct(ctx)
         }).coerceIn(40, 100)
         // 直接按屏宽百分比：100% = 顶到屏幕两端（此时左右没有空间画阴影，越窄阴影越明显）。
         val cardW = (windowW * pct / 100).coerceIn(dp(200), windowW)
@@ -1441,7 +1438,7 @@ class OverlayController(private val ctx: Context) {
     }
 
     /** 用户开关是否打开（不代表当前硬件支持）。 */
-    private fun ocrPrefEnabled(): Boolean = Prefs.get(ctx).getBoolean(Prefs.OCR_ENABLED, false)
+    private fun ocrPrefEnabled(): Boolean = Prefs.ocrEnabled(ctx)
 
     /**
      * OCR 兜底是否真正可用：开关打开 **且** 硬件在支持列表里。

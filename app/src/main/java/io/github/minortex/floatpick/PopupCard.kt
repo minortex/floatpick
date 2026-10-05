@@ -85,6 +85,8 @@ fun PopupCard(
     onSearchImage: (() -> Unit)? = null,
     /** 剪贴板弹窗：点文字区域时展开成完整取词卡片；null 表示不可点。 */
     onOpenClipboardText: (() -> Unit)? = null,
+    /** 功能按钮的排序 + 开关配置。 */
+    actions: PopupActionConfig = PopupActionConfig(),
     onClose: () -> Unit,
 ) {
     Box(
@@ -109,6 +111,7 @@ fun PopupCard(
                 onOpenText = onOpenClipboardText,
                 onSearch = { onSearchText(text) },
                 onShare = { onShareText(text) },
+                actions = actions,
                 onClose = onClose,
             )
         } else {
@@ -125,6 +128,7 @@ fun PopupCard(
                 onCopyImage = onCopyImage,
                 onSearchImage = onSearchImage,
                 onShareImage = onShareImage,
+                actions = actions,
                 onClose = onClose,
             )
         }
@@ -141,6 +145,7 @@ private fun ClipboardBar(
     onOpenText: (() -> Unit)?,
     onSearch: () -> Unit,
     onShare: () -> Unit,
+    actions: PopupActionConfig,
     onClose: () -> Unit,
 ) {
     // 按设置倒计时后自动关闭（0 = 不自动关闭）。
@@ -188,8 +193,16 @@ private fun ClipboardBar(
                 modifier = Modifier.weight(1f),
             )
         }
-        CompactAction(onSearch, Icons.Rounded.Search, "搜索")
-        CompactAction(onShare, Icons.Rounded.Share, "分享")
+        // 复制栏没有独立的「复制」按钮（点文字行即可展开完整卡片），
+        // 其余按钮按用户配置的顺序 / 开关渲染。
+        actions.visible.forEach { action ->
+            when (action) {
+                PopupAction.Search -> CompactAction(onSearch, Icons.Rounded.Search, "搜索")
+                PopupAction.Share -> CompactAction(onShare, Icons.Rounded.Share, "分享")
+                PopupAction.Close -> CompactAction(onClose, Icons.Rounded.Close)
+                PopupAction.Copy -> Unit
+            }
+        }
         if (autoHideSeconds > 0) {
             Text(
                 text = "${secondsLeft}s",
@@ -198,7 +211,6 @@ private fun ClipboardBar(
                 modifier = Modifier.padding(horizontal = 2.dp),
             )
         }
-        CompactAction(onClose, Icons.Rounded.Close)
     }
 }
 
@@ -217,6 +229,7 @@ private fun PickBody(
     onCopyImage: (() -> Unit)?,
     onSearchImage: (() -> Unit)?,
     onShareImage: (() -> Unit)?,
+    actions: PopupActionConfig,
     onClose: () -> Unit,
 ) {
     val rectMode = ocrText != null
@@ -322,36 +335,46 @@ private fun PickBody(
             modifier = Modifier.padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            TextButton(enabled = !recognizing, onClick = {
-                if (onImage) {
-                    onCopyImage?.invoke()
-                } else {
-                    // 有选中就只复制选中的部分，没选就复制整段。
-                    val selected = textHolder.selectedText()
-                    onCopyText(selected.ifEmpty { currentText })
+            // 按用户配置的顺序 / 开关渲染功能按钮。
+            actions.visible.forEach { action ->
+                when (action) {
+                    PopupAction.Copy -> TextButton(enabled = !recognizing, onClick = {
+                        if (onImage) {
+                            onCopyImage?.invoke()
+                        } else {
+                            // 有选中就只复制选中的部分，没选就复制整段。
+                            val selected = textHolder.selectedText()
+                            onCopyText(selected.ifEmpty { currentText })
+                        }
+                    }) {
+                        Icon(if (onImage) LocalIcons.Image else LocalIcons.ContentCopy, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(copyLabel)
+                    }
+
+                    PopupAction.Search -> {
+                        val search = if (onImage) onSearchImage else ({ onSearchText(currentText) })
+                        if (search != null) {
+                            TextButton(enabled = !recognizing, onClick = search) {
+                                Icon(Icons.Rounded.Search, null)
+                                Spacer(Modifier.width(4.dp))
+                                Text(searchLabel)
+                            }
+                        }
+                    }
+
+                    PopupAction.Share -> TextButton(enabled = !recognizing, onClick = {
+                        if (onImage) onShareImage?.invoke() else onShareText(currentText)
+                    }) {
+                        Icon(Icons.Rounded.Share, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(shareLabel)
+                    }
+
+                    PopupAction.Close -> TextButton(onClick = onClose) {
+                        Icon(Icons.Rounded.Close, null)
+                    }
                 }
-            }) {
-                Icon(LocalIcons.ContentCopy, null)
-                Spacer(Modifier.width(4.dp))
-                Text(copyLabel)
-            }
-            val search = if (onImage) onSearchImage else ({ onSearchText(currentText) })
-            if (search != null) {
-                TextButton(enabled = !recognizing, onClick = search) {
-                    Icon(Icons.Rounded.Search, null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(searchLabel)
-                }
-            }
-            TextButton(enabled = !recognizing, onClick = {
-                if (onImage) onShareImage?.invoke() else onShareText(currentText)
-            }) {
-                Icon(Icons.Rounded.Share, null)
-                Spacer(Modifier.width(4.dp))
-                Text(shareLabel)
-            }
-            TextButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, null)
             }
         }
     }

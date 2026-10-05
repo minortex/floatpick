@@ -32,6 +32,12 @@ object Prefs {
 
     /** 复制弹窗自动关闭秒数；0 = 不自动关闭。 */
     const val CLIPBOARD_AUTO_HIDE_SEC = "clipboard_auto_hide_sec"
+
+    /** 取词卡片 / 复制栏功能按钮的显示顺序，逗号分隔的按钮 id。 */
+    const val POPUP_ACTION_ORDER = "popup_action_order"
+
+    /** 被关闭（不显示）的功能按钮 id 集合。 */
+    const val POPUP_ACTIONS_DISABLED = "popup_actions_disabled"
     /** 悬浮球长按阈值(ms)：按住这么久且基本没动 -> 进入移动悬浮球分支。 */
     const val BALL_LONG_PRESS_MS = "ball_long_press_ms"
 
@@ -60,6 +66,64 @@ object Prefs {
     // 旧版保存的绝对像素坐标，仅用于迁移到上面的「侧 + 比例」格式。
     const val BALL_X = "ball_x"
     const val BALL_Y = "ball_y"
+
+    // ---------------------------------------------------------------- 默认值
+    // 设置页与 OverlayController 共用同一份默认值，避免多处硬编码漂移。
+
+    const val CLIPBOARD_POPUP_DEFAULT = true
+    const val PICK_COPY_SHOW_CLIPBOARD_DEFAULT = true
+    const val PICK_ON_DRAG_END_DEFAULT = true
+    const val OCR_ENABLED_DEFAULT = false
+    const val POPUP_WIDTH_PCT_DEFAULT = 92
+    const val POPUP_MAX_HEIGHT_DP_DEFAULT = 320
+    const val CLIPBOARD_WIDTH_PCT_DEFAULT = 97
+    const val CLIPBOARD_HEIGHT_DP_DEFAULT = 6
+    const val CLIPBOARD_AUTO_HIDE_SEC_DEFAULT = 3
+    const val BALL_LONG_PRESS_MS_DEFAULT = 500
+    const val BALL_SIZE_DP_DEFAULT = 62
+    const val BALL_ALPHA_PCT_DEFAULT = 92
+    const val BALL_EDGE_MARGIN_DP_DEFAULT = -36
+
+    // ------------------------------------------------------------ 类型化读取
+
+    fun clipboardPopup(ctx: Context): Boolean =
+        get(ctx).getBoolean(CLIPBOARD_POPUP, CLIPBOARD_POPUP_DEFAULT)
+
+    fun pickCopyShowClipboard(ctx: Context): Boolean =
+        get(ctx).getBoolean(PICK_COPY_SHOW_CLIPBOARD, PICK_COPY_SHOW_CLIPBOARD_DEFAULT)
+
+    fun pickOnDragEnd(ctx: Context): Boolean =
+        get(ctx).getBoolean(PICK_ON_DRAG_END, PICK_ON_DRAG_END_DEFAULT)
+
+    fun ocrEnabled(ctx: Context): Boolean =
+        get(ctx).getBoolean(OCR_ENABLED, OCR_ENABLED_DEFAULT)
+
+    fun popupWidthPct(ctx: Context): Int =
+        get(ctx).getInt(POPUP_WIDTH_PCT, POPUP_WIDTH_PCT_DEFAULT)
+
+    fun popupMaxHeightDp(ctx: Context): Int =
+        get(ctx).getInt(POPUP_MAX_HEIGHT_DP, POPUP_MAX_HEIGHT_DP_DEFAULT)
+
+    fun clipboardWidthPct(ctx: Context): Int =
+        get(ctx).getInt(CLIPBOARD_WIDTH_PCT, CLIPBOARD_WIDTH_PCT_DEFAULT)
+
+    fun clipboardHeightDp(ctx: Context): Int =
+        get(ctx).getInt(CLIPBOARD_HEIGHT_DP, CLIPBOARD_HEIGHT_DP_DEFAULT)
+
+    fun clipboardAutoHideSec(ctx: Context): Int =
+        get(ctx).getInt(CLIPBOARD_AUTO_HIDE_SEC, CLIPBOARD_AUTO_HIDE_SEC_DEFAULT)
+
+    fun ballLongPressMs(ctx: Context): Int =
+        get(ctx).getInt(BALL_LONG_PRESS_MS, BALL_LONG_PRESS_MS_DEFAULT)
+
+    fun ballSizeDp(ctx: Context): Int =
+        get(ctx).getInt(BALL_SIZE_DP, BALL_SIZE_DP_DEFAULT)
+
+    fun ballAlphaPct(ctx: Context): Int =
+        get(ctx).getInt(BALL_ALPHA_PCT, BALL_ALPHA_PCT_DEFAULT)
+
+    fun ballEdgeMarginDp(ctx: Context): Int =
+        get(ctx).getInt(BALL_EDGE_MARGIN_DP, BALL_EDGE_MARGIN_DP_DEFAULT)
 
     fun get(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
