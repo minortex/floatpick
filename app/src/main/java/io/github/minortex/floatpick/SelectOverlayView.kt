@@ -30,6 +30,17 @@ class SelectOverlayView(context: Context) : View(context) {
     /** 失效区域要包含描边，避免旧框边缘残留。 */
     private val dirtyMargin = ceil(stroke.strokeWidth / 2f).toInt() + 1
 
+    /**
+     * 外框颜色：拖动定位阶段用红色，选中/框选阶段用黄色。
+     * 填充色跟着外框走（同色相、低透明度），保证整体一致。
+     */
+    fun setColor(color: Int) {
+        if (stroke.color == color) return
+        stroke.color = color
+        fill.color = (color and 0x00FFFFFF) or 0x22000000
+        if (hasRect) invalidateDirty(lastRect)
+    }
+
     private val rectF = RectF()
     private val lastRect = Rect()
     private val dirty = Rect()

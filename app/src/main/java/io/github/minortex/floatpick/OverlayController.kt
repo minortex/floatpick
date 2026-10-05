@@ -438,7 +438,7 @@ class OverlayController(private val ctx: Context) {
                         Debug.d("FloatPick", "drag aim=(${p[0]},${p[1]}) box=$b")
                     }
                     if (b != null && b.width() > 2 && b.height() > 2) {
-                        drawSelectBox(b.left, b.top, b.right, b.bottom)
+                        drawSelectBox(b.left, b.top, b.right, b.bottom, CrosshairView.COLOR_LOCATING)
                     } else {
                         hideSelectBox()
                     }
@@ -991,7 +991,13 @@ class OverlayController(private val ctx: Context) {
     }
 
     /** 全屏层只改矩形 + invalidate，不动窗口 —— 无拖影。 */
-    private fun drawSelectBox(x1: Int, y1: Int, x2: Int, y2: Int) {
+    private fun drawSelectBox(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        color: Int = CrosshairView.COLOR_READY,
+    ) {
         Trace.beginSection("floatpick.drawBox")
         try {
             // 息屏/锁屏时这一层会被移除，这里兜底重新挂上，否则只剩十字没有黄框。
@@ -1000,6 +1006,7 @@ class OverlayController(private val ctx: Context) {
             if (Log.isLoggable("FloatPick", Log.DEBUG)) {
                 Debug.d("FloatPick", "drawSelectBox p1=($x1,$y1) p2=($x2,$y2) rect=$r overlay=${selectOverlay != null}")
             }
+            selectBox?.setColor(color)
             selectBox?.setRect(r)
         } finally {
             Trace.endSection()
