@@ -145,6 +145,25 @@ fun SettingsCategoryRow(
     )
 }
 
+/**
+ * 动作行：点一下执行一个操作（导出/导入等），不是进入子页，所以不画右箭头。
+ */
+@Composable
+fun SettingActionRow(
+    title: String,
+    supportingText: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        modifier = Modifier.settingsRowClickable(onClick),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        headlineContent = { Text(title) },
+        supportingContent = { Text(supportingText) },
+        leadingContent = { Icon(icon, null) },
+    )
+}
+
 @Composable
 fun SettingSwitchRow(
     title: String,
