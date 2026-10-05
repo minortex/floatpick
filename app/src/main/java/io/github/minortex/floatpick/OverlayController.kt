@@ -126,6 +126,11 @@ class OverlayController(private val ctx: Context) {
     private var selectBox: SelectOverlayView? = null
     private var anchorView: CrosshairView? = null
     private var aimView: CrosshairView? = null
+    // 调试用：上一次打印过的准星坐标，坐标变化时才打日志，避免每帧刷屏。
+    private var lastAimLogRaw = Int.MIN_VALUE
+    private var lastAimLogRawY = Int.MIN_VALUE
+    private var lastAimLogFinal = Int.MIN_VALUE
+    private var lastAimLogFinalY = Int.MIN_VALUE
     private var ghostBall: ImageView? = null
 
     // 弹窗复用同一个 ComposeView + 窗口：只更新内容状态，不再每次 setContent/addView。
@@ -696,8 +701,20 @@ class OverlayController(private val ctx: Context) {
     private fun clampBall() {
         val lp = ballLp ?: return
         val frame = screenRect()
+        val beforeX = lp.x
+        val beforeY = lp.y
         lp.x = lp.x.coerceIn(-ballSize / 4, frame.width() - ballSize * 3 / 4)
         lp.y = lp.y.coerceIn(0, frame.height() - ballSize)
+        // 调试：只有真的被夹住时才打，能看到"还没到屏幕边就被挤回来"是不是球被夹了。
+        if (lp.x != beforeX || lp.y != beforeY) {
+            Log.d(
+                "FloatPick",
+                "clampBall requested=($beforeX,$beforeY) clamped=(${lp.x},${lp.y})" +
+                    " size=$ballSize screen=(${frame.width()}x${frame.height()})" +
+                    " xRange=[${-ballSize / 4}..${frame.width() - ballSize * 3 / 4}]" +
+                    " yRange=[0..${frame.height() - ballSize}]",
+            )
+        }
     }
 
     private fun saveBallPosition() {
@@ -795,48 +812,81 @@ class OverlayController(private val ctx: Context) {
      * Independent crosshair placement.
      *
      * The ball center is treated as the current finger proxy. The crosshair is
-     * placed at a clearance radius from the ball, preferring the upper-left
-     * direction. If that point would leave the screen, nearby directions are
-     * searched in small angular steps and the first feasible one is used.
+     * placed at a clearance radius from the ball in the upper-left /
+     * upper-right direction, then simply clamped to the screen edges: once it
+     * reaches an edge it sticks there instead of rotating back around the ball.
+     *
+     * Once the ball reaches the bottom 10% of the screen the radius is dropped
+     * entirely: the crosshair's lowest point is lined up with the ball's bottom
+     * so it can sit right on the bottom edge, while a horizontal offset is kept.
      */
     private fun aimPoint(lp: WindowManager.LayoutParams): IntArray {
         val frame = screenRect()
-        val half = dp(CrosshairView.SIZE_DP) / 2
+        val width = frame.width().coerceAtLeast(1)
+        val height = frame.height().coerceAtLeast(1)
         val centerX = lp.x + ballSize / 2f
         val centerY = lp.y + ballSize / 2f
+        val ballBottom = lp.y + ballSize
+
         // 准星到球心的距离可配置（设置页滑杆）；下限保证不会压到球上。
         val configured = dp(
             Prefs.get(ctx).getInt(Prefs.AIM_CLEARANCE_DP, Prefs.AIM_CLEARANCE_DP_DEFAULT)
         ).toFloat()
         val clearance = maxOf(configured, ballSize / 2f + dp(6))
-        val preferredAngle = Math.toRadians(225.0) // upper-left in screen coordinates
 
-        var chosenX = centerX - clearance
-        var chosenY = centerY - clearance
+        // 留白取 0：夹的是十字中心，中心要能贴到 0 / width / 0 / height，
+        // 否则离屏幕边还差半臂，边缘的字取不到。
+        val minX = 0f
+        val maxX = width.toFloat()
+        val minY = 0f
+        val maxY = height.toFloat()
 
-        for (step in 0..12) {
-            val candidates = if (step == 0) listOf(0) else listOf(step * 15, -step * 15)
-            for (offsetDeg in candidates) {
-                val angle = preferredAngle + Math.toRadians(offsetDeg.toDouble())
-                val x = centerX + kotlin.math.cos(angle).toFloat() * clearance
-                val y = centerY + kotlin.math.sin(angle).toFloat() * clearance
-                if (x >= half && x <= frame.width() - half &&
-                    y >= half && y <= frame.height() - half
-                ) {
-                    chosenX = x
-                    chosenY = y
-                    return intArrayOf(
-                        chosenX.roundToInt().coerceIn(half, maxOf(half, frame.width() - half)),
-                        chosenY.roundToInt().coerceIn(half, maxOf(half, frame.height() - half)),
-                    )
-                }
-            }
-        }
-
-        return intArrayOf(
-            chosenX.roundToInt().coerceIn(half, maxOf(half, frame.width() - half)),
-            chosenY.roundToInt().coerceIn(half, maxOf(half, frame.height() - half)),
+        fun pack(x: Float, y: Float) = intArrayOf(
+            x.roundToInt().coerceIn(minX.roundToInt(), maxX.roundToInt()),
+            y.roundToInt().coerceIn(minY.roundToInt(), maxY.roundToInt()),
         )
+
+        val atBottom = ballBottom >= height * 0.9f
+        val rawX: Float
+        val rawY: Float
+        if (atBottom) {
+            // 底部 10%：不再强制维持"球心到准星"的半径距离，
+            // 直接把准星中心跟到悬浮球底部，水平方向保留一段距离。
+            val side = if (centerX < width / 2f) -1f else 1f
+            rawX = centerX + side * clearance
+            // 中心跟到球底：球贴屏幕底时中心正好能到 height，取得到最下边的字。
+            rawY = ballBottom.toFloat()
+        } else {
+            // 水平基准方向：左半屏偏左上（够得到左侧）；过中线 smoothstep 缓动到右上，
+            // 这样球在右半屏时准星才够得到屏幕最右侧。225° -> 270° -> 315°。
+            val hRaw = (((centerX / width) - 0.5f) * 2f).coerceIn(0f, 1f)
+            val hProgress = hRaw * hRaw * (3f - 2f * hRaw)
+            val baseAngle = Math.toRadians(225.0 + 90.0 * hProgress)
+            // 直接夹到屏幕边缘，不再绕着球找可用角度，否则贴边时准星会被"弹回来"。
+            rawX = centerX + kotlin.math.cos(baseAngle).toFloat() * clearance
+            rawY = centerY + kotlin.math.sin(baseAngle).toFloat() * clearance
+        }
+        val out = pack(rawX, rawY)
+
+        // 坐标日志：能看到 raw（按方向算出来的理想位置）和 final（夹完屏幕边之后的实际位置）。
+        // 只有坐标变化时才打，避免每帧刷屏。
+        if (rawX.roundToInt() != lastAimLogRaw || rawY.roundToInt() != lastAimLogRawY ||
+            out[0] != lastAimLogFinal || out[1] != lastAimLogFinalY
+        ) {
+            lastAimLogRaw = rawX.roundToInt()
+            lastAimLogRawY = rawY.roundToInt()
+            lastAimLogFinal = out[0]
+            lastAimLogFinalY = out[1]
+            Log.d(
+                "FloatPick",
+                "aimPoint branch=${if (atBottom) "bottom" else "normal"}" +
+                    " ball=(${lp.x},${lp.y}) size=$ballSize" +
+                    " screen=(${width}x${height}) clamp=[x ${minX.roundToInt()}..${maxX.roundToInt()}" +
+                    " y ${minY.roundToInt()}..${maxY.roundToInt()}] clearance=$clearance" +
+                    " center=($centerX,$centerY) raw=($rawX,$rawY) final=(${out[0]},${out[1]})",
+            )
+        }
+        return out
     }
 
     /** 拖动球时跟随的准星，位置由 [aimPoint] 决定。 */
