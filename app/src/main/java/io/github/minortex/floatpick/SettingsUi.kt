@@ -100,9 +100,7 @@ fun SettingsScaffold(
 @Composable
 fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Column(Modifier.padding(vertical = 4.dp)) {
-            content()
-        }
+        Column(content = content)
     }
 }
 
@@ -117,6 +115,18 @@ fun SectionTitle(text: String) {
     )
 }
 
+/**
+ * 让点击水波纹跟随圆角（Material 3 state layer 规范：状态层要裁剪到组件形状）。
+ *
+ * Compose 里 `Modifier.clickable` 的 ripple 会按自身矩形边界绘制，必须先用
+ * 同一个 shape 做 `clip`，波纹才会是圆角。这里统一用卡片形状 CornerMedium。
+ */
+@Composable
+fun Modifier.settingsRowClickable(onClick: () -> Unit): Modifier {
+    val shape = MaterialTheme.shapes.medium
+    return this.clip(shape).clickable(onClick = onClick)
+}
+
 /** 设置首页的分类入口：图标 + 标题 + 当前值摘要 + 箭头。 */
 @Composable
 fun SettingsCategoryRow(
@@ -126,7 +136,7 @@ fun SettingsCategoryRow(
     onClick: () -> Unit,
 ) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.settingsRowClickable(onClick),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         headlineContent = { Text(title) },
         supportingContent = { Text(summary) },
@@ -180,7 +190,7 @@ fun SettingSliderRow(
     var showDialog by remember { mutableStateOf(false) }
     val supporting: (@Composable () -> Unit)? = supportingText?.let { text -> { Text(text) } }
     ListItem(
-        modifier = Modifier.clickable { showDialog = true },
+        modifier = Modifier.settingsRowClickable { showDialog = true },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         headlineContent = { Text(title) },
         supportingContent = supporting,

@@ -10,7 +10,6 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -133,7 +132,7 @@ private fun MainScreen(
 
             SettingsCard {
                 ListItem(
-                    modifier = Modifier.clickable(onClick = onSettings),
+                    modifier = Modifier.settingsRowClickable(onSettings),
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     headlineContent = { Text("设置") },
                     supportingContent = { Text("悬浮球、取词、弹窗按钮、复制弹窗") },
@@ -147,7 +146,7 @@ private fun MainScreen(
             SectionTitle("关于")
             SettingsCard {
                 ListItem(
-                    modifier = Modifier.clickable(onClick = onAbout),
+                    modifier = Modifier.settingsRowClickable(onAbout),
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     headlineContent = { Text("关于 / 开源许可") },
                     supportingContent = { Text("版本、许可与第三方声明") },
@@ -168,7 +167,7 @@ private fun StatusCard(
     onBattery: () -> Unit,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Column(Modifier.padding(vertical = 4.dp)) {
+        Column {
             StatusRow("悬浮窗权限", status.overlay, LocalIcons.Layers, onOverlay)
             StatusRow("取词服务", status.accessibility, LocalIcons.Accessibility, onAccessibility)
             StatusRow(
@@ -199,7 +198,7 @@ private fun StatusRow(
     badText: String = "未开启",
 ) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.settingsRowClickable(onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         headlineContent = { Text(label) },
         supportingContent = { Text("点击去设置") },
