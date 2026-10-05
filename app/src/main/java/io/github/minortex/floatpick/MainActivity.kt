@@ -155,8 +155,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onOverlay = { openOverlaySettings(ctx) },
                     onAccessibility = { openAccessibilitySettings(ctx) },
-                    onAppDetails = { openAppDetails(ctx) },
                     onBattery = { requestIgnoreBattery(ctx) },
+                    onAbout = { ctx.startActivity(Intent(ctx, AboutActivity::class.java)) },
                 )
             }
         }
@@ -209,8 +209,8 @@ private fun MainScreen(
     onBallEdgeMarginChange: (Int) -> Unit,
     onOverlay: () -> Unit,
     onAccessibility: () -> Unit,
-    onAppDetails: () -> Unit,
     onBattery: () -> Unit,
+    onAbout: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -241,7 +241,6 @@ private fun MainScreen(
                 onOverlay = onOverlay,
                 onAccessibility = onAccessibility,
                 onBattery = onBattery,
-                onAppDetails = onAppDetails,
             )
 
             SectionTitle("悬浮球")
@@ -370,6 +369,17 @@ private fun MainScreen(
             }
 
             UsageCard()
+
+            SectionTitle("关于")
+            SettingsCard {
+                ListItem(
+                    modifier = Modifier.clickable(onClick = onAbout),
+                    headlineContent = { Text("关于 / 开源许可") },
+                    supportingContent = { Text("版本、许可与第三方声明") },
+                    leadingContent = { Icon(LocalIcons.Layers, null) },
+                    trailingContent = { Icon(LocalIcons.ChevronRight, null) },
+                )
+            }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -431,7 +441,6 @@ private fun StatusCard(
     onOverlay: () -> Unit,
     onAccessibility: () -> Unit,
     onBattery: () -> Unit,
-    onAppDetails: () -> Unit,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Column(Modifier.padding(vertical = 4.dp)) {
@@ -445,12 +454,11 @@ private fun StatusCard(
                 okText = "已忽略",
                 badText = "未忽略",
             )
-            ListItem(
-                modifier = Modifier.clickable(onClick = onAppDetails),
-                headlineContent = { Text("应用详情（MIUI 受限设置）") },
-                supportingContent = { Text("系统权限受限时使用") },
-                leadingContent = { Icon(Icons.Rounded.Settings, null) },
-                trailingContent = { Icon(LocalIcons.ChevronRight, null) },
+            Text(
+                "若「取词服务」开关打不开：请在系统「应用详情」中开启「允许受限设置」。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
     }
@@ -595,12 +603,6 @@ private fun UsageCard() {
             Text("• 取词拖动时停住：出现 “＋” 定位，可拖框选")
             Text("• 长按悬浮球(默认 0.5s，可设置)再拖动：移动位置，松手自动贴到屏幕左/右边")
             Text("• 复制文字：自动弹出剪贴板菜单")
-            Text(
-                "MIUI/HyperOS 若取词服务开关打不开：先点“应用详情”，右上角 ⋮ → 允许受限设置。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
         }
     }
 }

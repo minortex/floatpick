@@ -87,3 +87,18 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - 无障碍取词的字符定位是按节点宽度估算的，等宽/中文很准，比例字体可能有偏差。
 - 若某些 ROM 后台不允许读剪贴板，可配合已有的 `ClipboardDirectWhitelist` LSPosed 模块，
   把本 App 加入白名单。
+
+## 许可
+
+- 本项目自身代码：**GNU GPL v3.0**，见 [`LICENSE`](LICENSE)。
+- **GPL-3.0 链接例外（Linking Exception）**：见 [`LICENSE-EXCEPTION`](LICENSE-EXCEPTION)。
+  作为 GPLv3 §7 的附加许可，它允许本项目与独立模块（如专有 QNN 运行库）链接，
+  并以自选条款分发产生的可执行文件。
+- 第三方组件各自适用其自己的许可，见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+  与 [`licenses/`](licenses/)：
+  - Qualcomm QNN / QAIRT：Qualcomm AI Stack License（专有）
+  - PaddlePaddle PP-OCRv6 模型/字典：Apache-2.0
+  - AndroidX / Jetpack Compose：Apache-2.0
+
+> 该链接例外解决了 GPL-3.0 与随包分发的专有 QNN 运行库之间的兼容性问题。
+> 它不改变 Qualcomm QNN 自身的许可义务。
