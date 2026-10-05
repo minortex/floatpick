@@ -50,6 +50,8 @@ class MainActivity : ComponentActivity() {
 
     private var refreshTick by mutableIntStateOf(0)
 
+    private val TAG = "FloatPickMain"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -65,7 +67,10 @@ class MainActivity : ComponentActivity() {
                     onSettings = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) },
                     onOverlay = { openOverlaySettings(ctx) },
                     onAccessibility = { openAccessibilitySettings(ctx) },
-                    onBattery = { requestIgnoreBattery(ctx) },
+                    onBattery = {
+                        requestIgnoreBattery(ctx)
+                        scheduleStatusRefresh("batteryTap")
+                    },
                     onAbout = { ctx.startActivity(Intent(ctx, AboutActivity::class.java)) },
                 )
             }
@@ -75,14 +80,45 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // 从无障碍设置返回时，若服务在跑但球没挂上，这里会重试。
-        refreshTick++
+        scheduleStatusRefresh("onResume")
     }
 
-    private fun readStatus(ctx: Context): Status = Status(
-        overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx),
-        accessibility = isAccessibilityEnabled(ctx),
-        battery = isIgnoringBattery(ctx),
-    )
+    /**
+     * 电池优化请求（ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS）是 dialog 样式的
+     * 系统界面：用户点「允许」后它只是关掉对话框，底层 Activity 不会走
+     * onPause/onResume，所以只靠 onResume 刷新不到状态。这里在重新拿到窗口焦点时
+     * 再刷新。
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) scheduleStatusRefresh("windowFocus")
+    }
+
+    /**
+     * 系统设置（尤其电池优化）写 `Settings.Secure` / deviceidle 白名单不是同步的，
+     * 界面返回时读到的往往还是旧值。固定延迟一次也不一定够，这里错开几个时间点
+     * 各刷一次，保证最终态能落到 UI 上。
+     */
+    private fun scheduleStatusRefresh(reason: String) {
+        Debug.d(TAG, "scheduleStatusRefresh: $reason")
+        val view = window.decorView
+        for (delay in longArrayOf(0L, 200L, 500L, 1000L, 2000L, 3500L)) {
+            view.postDelayed({
+                refreshTick++
+                Debug.d(TAG, "refresh tick (delay=$delay) battery=${isIgnoringBattery(this)}")
+            }, delay)
+        }
+    }
+
+    private fun readStatus(ctx: Context): Status {
+        val status = Status(
+            overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx),
+            accessibility = isAccessibilityEnabled(ctx),
+            battery = isIgnoringBattery(ctx),
+        )
+        Debug.d(TAG, "readStatus overlay=${status.overlay} a11y=${status.accessibility} battery=${status.battery}")
+        return status
+    }
 }
 
 data class Status(val overlay: Boolean, val accessibility: Boolean, val battery: Boolean)
