@@ -435,7 +435,7 @@ class OverlayController(private val ctx: Context) {
                     liveHit = hit
                     val b = hit?.bounds
                     if (Log.isLoggable("FloatPick", Log.DEBUG)) {
-                        Log.d("FloatPick", "drag aim=(${p[0]},${p[1]}) box=$b")
+                        Debug.d("FloatPick", "drag aim=(${p[0]},${p[1]}) box=$b")
                     }
                     if (b != null && b.width() > 2 && b.height() > 2) {
                         drawSelectBox(b.left, b.top, b.right, b.bottom)
@@ -707,7 +707,7 @@ class OverlayController(private val ctx: Context) {
         lp.y = lp.y.coerceIn(0, frame.height() - ballSize)
         // 调试：只有真的被夹住时才打，能看到"还没到屏幕边就被挤回来"是不是球被夹了。
         if (lp.x != beforeX || lp.y != beforeY) {
-            Log.d(
+            Debug.d(
                 "FloatPick",
                 "clampBall requested=($beforeX,$beforeY) clamped=(${lp.x},${lp.y})" +
                     " size=$ballSize screen=(${frame.width()}x${frame.height()})" +
@@ -736,7 +736,7 @@ class OverlayController(private val ctx: Context) {
     }
 
     private fun pickAtPoint(x: Int, y: Int) {
-        Log.d("FloatPick", "pickAtPoint ($x,$y) ball=(${ballLp?.x},${ballLp?.y}) size=$ballSize")
+        Debug.d("FloatPick", "pickAtPoint ($x,$y) ball=(${ballLp?.x},${ballLp?.y}) size=$ballSize")
         val svc = PickAccessibilityService.get()
         if (svc == null) {
             toast("请先开启 “悬浮取词服务”")
@@ -867,7 +867,7 @@ class OverlayController(private val ctx: Context) {
             lastAimLogRawY = rawY.roundToInt()
             lastAimLogFinal = out[0]
             lastAimLogFinalY = out[1]
-            Log.d(
+            Debug.d(
                 "FloatPick",
                 "aimPoint ball=(${lp.x},${lp.y}) size=$ballSize screen=(${width}x${height})" +
                     " offset=$offset center=($centerX,$centerY)" +
@@ -902,7 +902,7 @@ class OverlayController(private val ctx: Context) {
     private fun pickAtAim() {
         val lp = ballLp ?: return
         val p = aimPoint(lp)
-        Log.d("FloatPick", "pickAtAim aim=(${p[0]},${p[1]}) ball=(${lp.x},${lp.y})")
+        Debug.d("FloatPick", "pickAtAim aim=(${p[0]},${p[1]}) ball=(${lp.x},${lp.y})")
         // 统一走 pickAtPoint：无障碍没文本时自动截图 OCR。
         pickAtPoint(p[0], p[1])
     }
@@ -998,7 +998,7 @@ class OverlayController(private val ctx: Context) {
             ensureSelectOverlay()
             val r = rectFrom(x1, y1, x2, y2)
             if (Log.isLoggable("FloatPick", Log.DEBUG)) {
-                Log.d("FloatPick", "drawSelectBox p1=($x1,$y1) p2=($x2,$y2) rect=$r overlay=${selectOverlay != null}")
+                Debug.d("FloatPick", "drawSelectBox p1=($x1,$y1) p2=($x2,$y2) rect=$r overlay=${selectOverlay != null}")
             }
             selectBox?.setRect(r)
         } finally {

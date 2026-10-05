@@ -1,8 +1,37 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// ---------------------------------------------------------------------------
+// Release 签名
+//
+// 把仓库根目录的 keystore.properties.template 复制成 keystore.properties，
+// 填好下面 4 个字段即可。keystore.properties 已在 .gitignore 里，不会被提交。
+// 没填 / 文件不存在时，release 仍然能构建（只是不签名）。
+// ---------------------------------------------------------------------------
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun keystoreProp(key: String): String? =
+    keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() && it != "CHANGE_ME" }
+
+val releaseStoreFile: File? = keystoreProp("storeFile")?.let { raw ->
+    val expanded = raw.replaceFirst("~", System.getProperty("user.home"))
+    rootProject.file(expanded)
+}
+
+val hasReleaseSigning = releaseStoreFile?.exists() == true &&
+    keystoreProp("storePassword") != null &&
+    keystoreProp("keyAlias") != null &&
+    keystoreProp("keyPassword") != null
 
 android {
     namespace = "io.github.minortex.floatpick"
@@ -43,9 +72,23 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = keystoreProp("storePassword")
+                keyAlias = keystoreProp("keyAlias")
+                keyPassword = keystoreProp("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -60,6 +103,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

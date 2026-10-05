@@ -355,7 +355,7 @@ class PickAccessibilityService : AccessibilityService() {
             rectAt(x, y)?.let { NodeHit("", it.rect) }
         }
         if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(TAG, "nodeAt ($x,$y) text='${result?.text}' bounds=${result?.bounds}")
+            Debug.d(TAG, "nodeAt ($x,$y) text='${result?.text}' bounds=${result?.bounds}")
         }
         return result
         } finally {
@@ -503,7 +503,7 @@ class PickAccessibilityService : AccessibilityService() {
         onResult: (String, Bitmap?) -> Unit,
     ) {
         val sync = pickTextAt(x, y)
-        Log.d(TAG, "pickTextAtAsync ($x,$y) a11y=$sync")
+        Debug.d(TAG, "pickTextAtAsync ($x,$y) a11y=$sync")
         if (sync.isNotEmpty()) {
             onResult(sync, null)
             return
@@ -516,7 +516,7 @@ class PickAccessibilityService : AccessibilityService() {
         // 严格用命中的控件框，不加 padding —— 保证截图就是你按住时框住的矩形。
         val region = hit?.bounds?.let { Rect(it) }
             ?: Rect(x - dp(200), y - dp(90), x + dp(200), y + dp(90))
-        Log.d(TAG, "shot region=$region node=${hit?.bounds} doOcr=$doOcr")
+        Debug.d(TAG, "shot region=$region node=${hit?.bounds} doOcr=$doOcr")
         ocrRegion(region, x, y, false, doOcr, onResult)
     }
 
@@ -533,7 +533,7 @@ class PickAccessibilityService : AccessibilityService() {
         onResult: (String, String, Bitmap?) -> Unit,
     ) {
         val a11y = pickTextInRect(sel)
-        Log.d(TAG, "pickRectAsync $sel a11y='$a11y'")
+        Debug.d(TAG, "pickRectAsync $sel a11y='$a11y'")
         // 无论是否 OCR，都要截图（图片栏）。OCR 关闭时跳过识别，只回无障碍文字 + 图片。
         val doOcr = ocrEnabled()
         if (doOcr) onPending(a11y)
@@ -560,13 +560,13 @@ class PickAccessibilityService : AccessibilityService() {
         onResult: (String, Bitmap?) -> Unit,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            Log.d(TAG, "screenshot skip: sdk<30")
+            Debug.d(TAG, "screenshot skip: sdk<30")
             onResult("", null)
             return
         }
         // Android 14+：优先只截"目标 App 窗口"，不会把我们的 overlay(球/准星/弹窗)截进去。
         val win = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) appWindowAt(x, y) else null
-        Log.d(TAG, "ocrRegion win=${win?.id} type=${win?.type}")
+        Debug.d(TAG, "ocrRegion win=${win?.id} type=${win?.type}")
         if (win != null) {
             runCatching {
                 takeScreenshotOfWindow(
@@ -657,7 +657,7 @@ class PickAccessibilityService : AccessibilityService() {
         }
 
         override fun onFailure(errorCode: Int) {
-            Log.d(TAG, "takeScreenshot fail code=$errorCode win=${win?.id}")
+            Debug.d(TAG, "takeScreenshot fail code=$errorCode win=${win?.id}")
             // 窗口截图失败 -> 退回整屏截图（takeFullScreenshot 会先藏 overlay）；整屏也失败就放弃。
             if (win != null) {
                 takeFullScreenshot(region, x, y, full, doOcr, onResult)
@@ -721,7 +721,7 @@ class PickAccessibilityService : AccessibilityService() {
         val r = ((region.right - originX) * sx).toInt().coerceIn(l + 1, soft.width)
         val b = ((region.bottom - originY) * sy).toInt().coerceIn(t + 1, soft.height)
         val sub = Bitmap.createBitmap(soft, l, t, r - l, b - t)
-        Log.d(TAG, "soft=${soft.width}x${soft.height} origin=($originX,$originY) span=${spanW}x${spanH} region=$region crop=[$l,$t,$r,$b] scale=$sx/$sy")
+        Debug.d(TAG, "soft=${soft.width}x${soft.height} origin=($originX,$originY) span=${spanW}x${spanH} region=$region crop=[$l,$t,$r,$b] scale=$sx/$sy")
         // 调试：把实际交给 OCR 的裁剪图存到 cache，方便用 adb 拉出来看。
         // 默认关闭（需要时 setprop log.tag.FloatPickOcr DEBUG）；PNG 编码很贵，别在正常路径上做。
         if (Log.isLoggable(TAG, Log.DEBUG)) {
@@ -790,7 +790,7 @@ class PickAccessibilityService : AccessibilityService() {
                 onResult(best?.trim() ?: "", sub)
             }
             .onFailure {
-                Log.d(TAG, "ocr fail: ${it.message}")
+                Debug.d(TAG, "ocr fail: ${it.message}")
                 onResult("", sub)
             }
     }
