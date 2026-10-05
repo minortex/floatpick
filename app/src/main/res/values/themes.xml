@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色：平台 Material Light。深色在 values-night/themes.xml 覆盖，构成 DayNight。 -->
+    <style name="Theme.FloatPick" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
