@@ -841,13 +841,13 @@ class OverlayController(private val ctx: Context) {
         val dx = -offset + (offset + dxEnd) * hSmooth
 
         // 垂直：指针在球上方时，指针自身永远到不了屏幕 90%（球到不了那么低），
-        // 所以用球底作为触发量：球底从屏幕 60% 到 100% 这段，垂直偏移
+        // 所以用球底作为触发量：球底从屏幕 80% 到 100% 这段，垂直偏移
         // -offset（球上方）-> +ballSize/2（球下方）平滑过渡。
         //
         // 结束值取 ballSize/2 而不是 +offset：球到最底时指针中心正好落到 height，
-        // 不提前撞底、不浪费球剩下的行程；过渡拉长到 40% 屏高，避免这段过于灵敏。
+        // 不提前撞底、不浪费球剩下的行程；区间放在底部 20% 内，让指针在 3/4 高度前保持远离手指。
         val ballBottom = lp.y + ballSize
-        val vStart = height * 0.6f
+        val vStart = height * 0.8f
         val vRaw = ((ballBottom - vStart) / (height - vStart)).coerceIn(0f, 1f)
         val vSmooth = vRaw * vRaw * (3f - 2f * vRaw)
         val dyEnd = ballSize / 2f
