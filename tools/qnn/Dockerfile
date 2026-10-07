@@ -4,7 +4,7 @@ FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3.10 python3.10-venv \
+        python3.10 python3.10-venv libpython3.10 \
         clang libc++-dev libc++abi-dev \
         ca-certificates unzip make file \
     && rm -rf /var/lib/apt/lists/*
@@ -21,6 +21,7 @@ RUN uv pip install --no-cache \
         mako==1.2.0 scipy==1.15.3 pillow==10.2.0 attrs==23.2.0 \
         aenum==3.1.15 absl-py==2.1.0 rich==13.9.4 tabulate==0.9.0 \
         safetensors==0.4.3 pathlib2==2.3.6 \
+        pandas==2.3.3 onnxruntime==1.18.0 onnx-simplifier==0.4.36 \
  && uv pip install --no-cache --no-deps protobuf==3.20.3 onnx==1.16.1
 
 WORKDIR /work
