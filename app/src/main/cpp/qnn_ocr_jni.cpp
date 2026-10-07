@@ -20,6 +20,7 @@
 #include "QnnDevice.h"
 #include "QnnLog.h"
 #include "System/QnnSystemInterface.h"
+#include "HTP/QnnHtpDevice.h"
 
 #define LOG_TAG "FloatPickQnn"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -400,4 +401,72 @@ Java_io_github_minortex_floatpick_ocr_QnnOcrNative_nativeRecognize(JNIEnv* env, 
     }
     env->SetFloatArrayRegion(result, 0, static_cast<jsize>(vals.size()), vals.data());
     return result;
+}
+
+// 直接向 QNN 查询本机 HTP 架构。只需要架构无关的 libQnnHtp.so，
+// 不需要 flavor 专属的 Stub/Skel，所以查询本身不会因为装错版本而崩。
+// 返回 {arch, socModel}；查不到返回 null。
+extern "C" JNIEXPORT jintArray JNICALL
+Java_io_github_minortex_floatpick_ocr_QnnOcrNative_nativeHtpInfo(JNIEnv* env, jclass) {
+    void* htpLib = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL);
+    if (htpLib == nullptr) {
+        LOGE("nativeHtpInfo: dlopen libQnnHtp.so failed: %s", dlerror());
+        return nullptr;
+    }
+    auto getProviders = reinterpret_cast<Qnn_ErrorHandle_t (*)(const QnnInterface_t***, uint32_t*)>(
+            dlsym(htpLib, "QnnInterface_getProviders"));
+    if (getProviders == nullptr) {
+        LOGE("nativeHtpInfo: dlsym QnnInterface_getProviders failed: %s", dlerror());
+        dlclose(htpLib);
+        return nullptr;
+    }
+
+    const QnnInterface_t** providers = nullptr;
+    uint32_t count = 0;
+    if (getProviders(&providers, &count) != QNN_SUCCESS || count == 0 || providers == nullptr) {
+        LOGE("nativeHtpInfo: QnnInterface_getProviders failed");
+        dlclose(htpLib);
+        return nullptr;
+    }
+    const QnnInterface_t* qnn = providers[0];
+    if (qnn->QNN_INTERFACE_VER_NAME.deviceGetPlatformInfo == nullptr) {
+        LOGE("nativeHtpInfo: deviceGetPlatformInfo not available");
+        dlclose(htpLib);
+        return nullptr;
+    }
+
+    const QnnDevice_PlatformInfo_t* info = nullptr;
+    Qnn_ErrorHandle_t err = qnn->QNN_INTERFACE_VER_NAME.deviceGetPlatformInfo(nullptr, &info);
+    if (err != QNN_SUCCESS || info == nullptr) {
+        LOGE("nativeHtpInfo: deviceGetPlatformInfo failed: %lld", static_cast<long long>(err));
+        dlclose(htpLib);
+        return nullptr;
+    }
+
+    int arch = -1;
+    int socModel = -1;
+    if (info->version == QNN_DEVICE_PLATFORM_INFO_VERSION_1) {
+        auto& v1 = info->v1;
+        for (uint32_t i = 0; i < v1.numHwDevices; ++i) {
+            auto& hw = v1.hwDevices[i];
+            if (hw.version != QNN_DEVICE_HARDWARE_DEVICE_INFO_VERSION_1) continue;
+            auto* ext = reinterpret_cast<QnnHtpDevice_DeviceInfoExtension_t*>(hw.v1.deviceInfoExtension);
+            if (ext == nullptr || ext->devType != QNN_HTP_DEVICE_TYPE_ON_CHIP) continue;
+            arch = static_cast<int>(ext->onChipDevice.arch);
+            socModel = static_cast<int>(ext->onChipDevice.socModel);
+            break;
+        }
+    }
+
+    if (qnn->QNN_INTERFACE_VER_NAME.deviceFreePlatformInfo != nullptr) {
+        qnn->QNN_INTERFACE_VER_NAME.deviceFreePlatformInfo(nullptr, info);
+    }
+    dlclose(htpLib);
+
+    LOGI("nativeHtpInfo: arch=%d socModel=%d", arch, socModel);
+    jintArray out = env->NewIntArray(2);
+    if (out == nullptr) return nullptr;
+    const jint vals[2] = {arch, socModel};
+    env->SetIntArrayRegion(out, 0, 2, vals);
+    return out;
 }

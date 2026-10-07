@@ -9,6 +9,7 @@ internal object QnnOcrNative {
 
     external fun nativeInit(contextBytes: ByteArray, nativeLibDir: String): Long
     external fun nativeRelease(handle: Long)
+    external fun nativeHtpInfo(): IntArray?
     external fun nativeDetect(handle: Long, bitmap: Bitmap): FloatArray?
     external fun nativeRecognize(handle: Long, bitmap: Bitmap, bucket: Int): FloatArray?
 }

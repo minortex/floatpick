@@ -137,7 +137,7 @@ private fun ocrSupportText(info: OcrHardware.OcrDeviceInfo, support: OcrHardware
             "此机型需要 $need 版本，请安装对应的 APK"
         }
         OcrHardware.OcrSupport.UNKNOWN_DEVICE ->
-            "无法识别此机型，OCR 已停用（机型: ${info.identifiers.joinToString("/").ifEmpty { "未知" }}）"
+            "QNN 查询不到本机 HTP 架构，OCR 已停用（${info.identifiers.joinToString("/").ifEmpty { "无" }}）"
     }
 }
 
