@@ -112,12 +112,25 @@ jobs:
             cp "$src" "release-assets/FloatPick-${VERSION_NAME}-${arch}.apk"
           done
 
+      - name: Resolve release notes
+        id: notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="docs/release-notes/${RELEASE_TAG}.md"
+          if [[ -f "$notes" ]]; then
+            echo "path=$notes" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: FloatPick ${{ env.VERSION_NAME }}
           files: release-assets/*.apk
+          body_path: ${{ steps.notes.outputs.path }}
           generate_release_notes: true
 
       - name: Clean signing material
