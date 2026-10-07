@@ -12,11 +12,16 @@ import urllib.request
 import onnx
 
 HF = "https://huggingface.co/PaddlePaddle"
+REVISIONS = {
+    "det": "28fe5895c24fd108c19eb3e8479f4ab385fbfc62",
+    "rec": "b8f84f0b80c529de40b4fbb3544b84fa7233a513",
+    "dict": "9972c9f1de9c08e233a6f2092ae4df2881264964",
+}
 MODELS = {
-    "det": f"{HF}/PP-OCRv6_small_det_onnx/resolve/main/inference.onnx",
-    "rec": f"{HF}/PP-OCRv6_small_rec_onnx/resolve/main/inference.onnx",
-    "rec_yml": f"{HF}/PP-OCRv6_small_rec_onnx/raw/main/inference.yml",
-    "dict": "https://raw.githubusercontent.com/wanghanmin/simple_ppocr6/main/models/ppocr6_dict.txt",
+    "det": f"{HF}/PP-OCRv6_small_det_onnx/resolve/{REVISIONS['det']}/inference.onnx",
+    "rec": f"{HF}/PP-OCRv6_small_rec_onnx/resolve/{REVISIONS['rec']}/inference.onnx",
+    "rec_yml": f"{HF}/PP-OCRv6_small_rec_onnx/raw/{REVISIONS['rec']}/inference.yml",
+    "dict": f"https://raw.githubusercontent.com/wanghanmin/simple_ppocr6/{REVISIONS['dict']}/models/ppocr6_dict.txt",
 }
 REC_WIDTHS = (160, 320, 640, 960)
 DET_SIZE = 960

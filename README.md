@@ -49,7 +49,7 @@ QNN SDK headers、per-arch context binary 和 ONNX 模型不进 Git。
 cd <repo>
 
 # 1) 下载 PP-OCRv6 ONNX + 字典
-python3 tools/qnn/prepare_models.py
+uv run python tools/qnn/prepare_models.py
 
 # 2) 转换并为每个 Hexagon 架构生成 QNN context binary（需要 QAIRT SDK / podman）
 #    本仓库按 QAIRT 2.47.0.260601 验证
@@ -71,6 +71,30 @@ QAIRT_SDK_ROOT=/path/to/qairt/2.47.0.260601 tools/qnn/install_models.sh
 
 （用 `--offline` 是因为本机 `~/.gradle` 已有 AGP 8.11.1 / Gradle 8.13 缓存；
 首次拉取 `qnn-runtime` AAR 时需要联网一次。）
+
+## CI / 发布
+
+仓库包含两套 GitHub Actions：
+
+- **CI**（push 分支 / pull request / 手动触发）：只构建 `v79` 的 unsigned release APK，并上传为 workflow artifact，不创建 Release。
+- **Release**（push `v*` tag / 手动指定 tag）：构建 6 个 flavor 的 signed release APK，校验 APK 内容与签名，然后创建 GitHub Release，并附带 6 个 APK。
+
+QNN 产物由 CI 自动准备：缓存未命中时从高通官网下载 QAIRT SDK，用 `tools/qnn/Dockerfile` 构建 per-arch context binary，再安装到 App 源码树；缓存命中时直接复用。首次或缓存失效约 30–60 分钟，命中缓存后约 5–10 分钟。缓存 key 覆盖 QAIRT 版本、`tools/qnn/**`、模型 revision 和 `QNN_CACHE_EPOCH`。
+
+在 GitHub 仓库设置中配置：
+
+- Variables：`QAIRT_SDK_VERSION`（默认 `2.47.0.260601`）、`QNN_CACHE_EPOCH`（默认 `1`，改大即可强制重建 QNN 缓存）。
+- Environment `release` 的 Secrets：`KEYSTORE_BASE64`、`KEYSTORE_STORE_PASSWORD`、`KEYSTORE_KEY_ALIAS`、`KEYSTORE_KEY_PASSWORD`。建议给 `release` environment 配置 required reviewers，让签名 secret 只在批准后可见。
+
+生成 keystore base64：
+
+```bash
+base64 -w0 ~/.key.jks
+# macOS / 不带 -w0 的 base64：
+base64 < ~/.key.jks | tr -d '\n'
+```
+
+> fork PR 可以跑 CI，但拿不到 secrets、token 只读，因此不会签名，也不会创建 Release。
 
 ## 安装与授权
 

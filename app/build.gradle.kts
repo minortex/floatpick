@@ -33,6 +33,31 @@ val hasReleaseSigning = releaseStoreFile?.exists() == true &&
     keystoreProp("keyAlias") != null &&
     keystoreProp("keyPassword") != null
 
+fun runGit(vararg args: String): String? = try {
+    val process = ProcessBuilder(listOf("git") + args)
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    if (process.waitFor() == 0) output.takeIf { it.isNotEmpty() } else null
+} catch (_: Exception) {
+    null
+}
+
+val gitCommitCount = runGit("rev-list", "--count", "HEAD")?.toIntOrNull()
+val gitShortSha = runGit("rev-parse", "--short=7", "HEAD")
+val gitVersionName = runGit("describe", "--long", "--tags", "--abbrev=7")
+    ?.removePrefix("v")
+    ?.replace(Regex("([^-]*-g)")) { match -> "r${match.value}" }
+    ?.replace("-", ".")
+val appVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
+    ?: gitVersionName
+    ?: gitCommitCount?.let { "r$it.g${gitShortSha ?: "unknown"}" }
+    ?: "0.2"
+val appVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
+    ?: gitCommitCount
+    ?: 2
+
 // Hexagon HTP architectures we ship as separate APK flavors.
 // Each flavor bundles exactly one libQnnHtpVxx{Stub,Skel}.so plus a context
 // binary compiled for that arch, so the runtime never has to pick between them.
@@ -47,8 +72,8 @@ android {
         applicationId = "io.github.minortex.floatpick"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -62,13 +87,12 @@ android {
     }
 
     // One APK per Hexagon arch. Same applicationId so any flavor can update any
-    // other; the file name / versionNameSuffix tells the user which to install.
+    // other; the file name + BuildConfig.HTP_ARCH tell the user which to install.
     flavorDimensions += "htp"
     productFlavors {
         for (arch in htpArchs) {
             create(arch) {
                 dimension = "htp"
-                versionNameSuffix = "-$arch"
                 buildConfigField("String", "HTP_ARCH", "\"$arch\"")
             }
         }

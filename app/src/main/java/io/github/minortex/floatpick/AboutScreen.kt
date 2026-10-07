@@ -131,7 +131,7 @@ private fun AppInfoCard() {
         ) {
             Text("悬浮取词 Lite", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "版本 ${BuildConfig.VERSION_NAME}",
+                "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.HTP_ARCH})",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

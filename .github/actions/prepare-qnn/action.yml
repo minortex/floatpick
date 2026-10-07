@@ -1,0 +1,51 @@
+name: Prepare QNN artifacts
+description: Restore or build QAIRT headers and per-arch PP-OCRv6 context binaries.
+
+runs:
+  using: composite
+  steps:
+    - name: Restore QNN cache
+      id: qnn-cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          app/src/main/cpp/qnn_include
+          app/src/v68/assets/ppocrv6_s.bin
+          app/src/v69/assets/ppocrv6_s.bin
+          app/src/v73/assets/ppocrv6_s.bin
+          app/src/v75/assets/ppocrv6_s.bin
+          app/src/v79/assets/ppocrv6_s.bin
+          app/src/v81/assets/ppocrv6_s.bin
+        key: qnn-${{ env.QAIRT_SDK_VERSION }}-${{ hashFiles('tools/qnn/**') }}-${{ env.MODEL_REVISIONS }}-${{ env.QNN_CACHE_EPOCH }}
+
+    - name: Download QAIRT SDK
+      if: steps.qnn-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        : "${QAIRT_SDK_VERSION:?QAIRT_SDK_VERSION is required}"
+        sdk_url="https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/${QAIRT_SDK_VERSION}/v${QAIRT_SDK_VERSION}.zip"
+        mkdir -p "$RUNNER_TEMP/qairt"
+        curl -fL --retry 5 --retry-delay 10 --retry-all-errors \
+          -o "$RUNNER_TEMP/qairt.zip" "$sdk_url"
+        unzip -q "$RUNNER_TEMP/qairt.zip" -d "$RUNNER_TEMP/qairt"
+        envsetup="$(find "$RUNNER_TEMP/qairt" -path '*/bin/envsetup.sh' -print -quit)"
+        test -n "$envsetup"
+        sdk_root="$(dirname "$(dirname "$envsetup")")"
+        test -d "$sdk_root/include/QNN"
+        echo "QAIRT_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+
+    - name: Build QNN artifacts
+      if: steps.qnn-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        : "${QAIRT_SDK_ROOT:?QAIRT_SDK_ROOT is required}"
+        docker build -t floatpick-qnn tools/qnn
+        docker run --rm \
+          -v "$QAIRT_SDK_ROOT:/qairt:ro" \
+          -v "$GITHUB_WORKSPACE:/work" \
+          -w /work \
+          floatpick-qnn \
+          bash -c 'python tools/qnn/prepare_models.py && bash tools/qnn/build_models.sh'
+        QAIRT_SDK_ROOT="$QAIRT_SDK_ROOT" tools/qnn/install_models.sh
