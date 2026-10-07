@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 悬浮取词 Lite 框选卡顿抓取脚本
+# 悬浮取词框选卡顿抓取脚本
 # 用法:  ./trace.sh [录制秒数，默认 30]
 set -euo pipefail
 

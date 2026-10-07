@@ -137,7 +137,7 @@ private fun MainScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text("悬浮取词 Lite") },
+                title = { Text("悬浮取词") },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                 ),

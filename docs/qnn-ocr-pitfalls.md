@@ -1,6 +1,6 @@
 # QNN PP-OCRv6 替换 ML Kit 踩坑日志
 
-目标：在悬浮取词 Lite 中去掉 ML Kit，改用 Qualcomm QNN + PP-OCRv6 small det/rec，在 SM8750（Hexagon v79）上通过 HTP 跑 OCR。
+目标：在悬浮取词中去掉 ML Kit，改用 Qualcomm QNN + PP-OCRv6 small det/rec，在 SM8750（Hexagon v79）上通过 HTP 跑 OCR。
 
 最终状态：
 

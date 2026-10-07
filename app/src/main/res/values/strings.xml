@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">悬浮取词 Lite</string>
+    <string name="app_name">悬浮取词</string>
     <string name="accessibility_label">悬浮取词服务</string>
     <string name="accessibility_desc">读取触点下的文字，并检测复制操作。仅在本机处理，不上传任何内容。</string>
 </resources>

@@ -1,6 +1,6 @@
 # 第三方声明 / Third-Party Notices
 
-本应用（悬浮取词 Lite）包含或依赖以下第三方组件。各组件版权归其各自所有者所有。
+本应用（悬浮取词）包含或依赖以下第三方组件。各组件版权归其各自所有者所有。
 
 This application includes or depends on the following third-party components.
 All copyrights remain with their respective owners.
