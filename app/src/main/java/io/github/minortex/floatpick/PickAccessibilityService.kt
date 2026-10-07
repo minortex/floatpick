@@ -264,11 +264,9 @@ class PickAccessibilityService : AccessibilityService() {
                 if (root.packageName == packageName &&
                     w.type != AccessibilityWindowInfo.TYPE_APPLICATION
                 ) {
-                    root.recycle()
                     return@forEach
                 }
                 collect(root, 0, out, rects, budget)
-                root.recycle()
             }
         } catch (_: Throwable) {
         }
@@ -312,7 +310,6 @@ class PickAccessibilityService : AccessibilityService() {
                 if (budget[0] <= 0) break
                 val c = node.getChild(i) ?: continue
                 collect(c, depth + 1, out, rects, budget)
-                c.recycle()
             }
         } catch (_: Throwable) {
         }
