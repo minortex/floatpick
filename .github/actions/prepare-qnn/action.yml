@@ -6,7 +6,7 @@ runs:
   steps:
     - name: Restore QNN cache
       id: qnn-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           app/src/main/cpp/qnn_include
