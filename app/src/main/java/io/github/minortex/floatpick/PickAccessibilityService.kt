@@ -500,12 +500,12 @@ class PickAccessibilityService : AccessibilityService() {
         x: Int,
         y: Int,
         onPending: () -> Unit,
-        onResult: (String, Bitmap?) -> Unit,
+        onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         val sync = pickTextAt(x, y)
         Debug.d(TAG, "pickTextAtAsync ($x,$y) a11y=$sync")
         if (sync.isNotEmpty()) {
-            onResult(sync, null)
+            onResult(sync, null, null)
             return
         }
         // 无障碍取不到文字 -> 截图。OCR 关闭时只把裁剪图回给 UI（图片栏），不做识别。
@@ -530,15 +530,15 @@ class PickAccessibilityService : AccessibilityService() {
     fun pickRectAsync(
         sel: Rect,
         onPending: (String) -> Unit,
-        onResult: (String, String, Bitmap?) -> Unit,
+        onResult: (String, String, Bitmap?, String?) -> Unit,
     ) {
         val a11y = pickTextInRect(sel)
         Debug.d(TAG, "pickRectAsync $sel a11y='$a11y'")
         // 无论是否 OCR，都要截图（图片栏）。OCR 关闭时跳过识别，只回无障碍文字 + 图片。
         val doOcr = ocrEnabled()
         if (doOcr) onPending(a11y)
-        ocrRegion(sel, sel.centerX(), sel.centerY(), true, doOcr) { ocrText, bmp ->
-            onResult(a11y, ocrText, bmp)
+        ocrRegion(sel, sel.centerX(), sel.centerY(), true, doOcr) { ocrText, bmp, err ->
+            onResult(a11y, ocrText, bmp, err)
         }
     }
 
@@ -557,11 +557,11 @@ class PickAccessibilityService : AccessibilityService() {
         y: Int,
         full: Boolean,
         doOcr: Boolean,
-        onResult: (String, Bitmap?) -> Unit,
+        onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             Debug.d(TAG, "screenshot skip: sdk<30")
-            onResult("", null)
+            onResult("", null, "系统版本过低，无法截图识别")
             return
         }
         // Android 14+：优先只截"目标 App 窗口"，不会把我们的 overlay(球/准星/弹窗)截进去。
@@ -574,7 +574,10 @@ class PickAccessibilityService : AccessibilityService() {
                     shotExecutor,
                     shotCallback(region, x, y, win, full, doOcr, onResult),
                 )
-            }.onFailure { onResult("", null) }
+            }.onFailure {
+                Log.w(TAG, "takeScreenshotOfWindow threw: ${it.message}")
+                onResult("", null, "截图调用失败：${it.message}")
+            }
         } else {
             // 只能整屏截图（Android < 14，或找不到目标窗口）：
             // 先把自己的 overlay 藏起来，否则黄框 / 十字会被拍进图里。
@@ -592,7 +595,7 @@ class PickAccessibilityService : AccessibilityService() {
         y: Int,
         full: Boolean,
         doOcr: Boolean,
-        onResult: (String, Bitmap?) -> Unit,
+        onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         val shoot: () -> Unit = {
             runCatching {
@@ -603,7 +606,8 @@ class PickAccessibilityService : AccessibilityService() {
                 )
             }.onFailure {
                 overlay?.restoreAfterScreenshot()
-                onResult("", null)
+                Log.w(TAG, "takeScreenshot threw: ${it.message}")
+                onResult("", null, "整屏截图失败：${it.message}")
             }
             Unit
         }
@@ -618,7 +622,7 @@ class PickAccessibilityService : AccessibilityService() {
         win: AccessibilityWindowInfo?,
         full: Boolean,
         doOcr: Boolean,
-        onResult: (String, Bitmap?) -> Unit,
+        onResult: (String, Bitmap?, String?) -> Unit,
     ): TakeScreenshotCallback = object : TakeScreenshotCallback {
         override fun onSuccess(result: ScreenshotResult) {
             // 整屏截图（win == null）结束后恢复被隐藏的 overlay。
@@ -627,7 +631,7 @@ class PickAccessibilityService : AccessibilityService() {
             val bmp = Bitmap.wrapHardwareBuffer(hw, result.colorSpace)
             hw.close()
             if (bmp == null) {
-                onResult("", null)
+                onResult("", null, "截图数据无效")
                 return
             }
             val soft = if (bmp.config == Bitmap.Config.HARDWARE) {
@@ -657,15 +661,28 @@ class PickAccessibilityService : AccessibilityService() {
         }
 
         override fun onFailure(errorCode: Int) {
-            Debug.d(TAG, "takeScreenshot fail code=$errorCode win=${win?.id}")
-            // 窗口截图失败 -> 退回整屏截图（takeFullScreenshot 会先藏 overlay）；整屏也失败就放弃。
-            if (win != null) {
+            val reason = shotErrorReason(errorCode)
+            Log.w(TAG, "takeScreenshot failed: code=$errorCode win=${win?.id} -> $reason")
+            // 安全窗口（FLAG_SECURE）连整屏截图都是黑图，回退没意义，直接把原因回给 UI。
+            if (win != null && errorCode != ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) {
+                // 窗口截图失败 -> 退回整屏截图（takeFullScreenshot 会先藏 overlay）。
                 takeFullScreenshot(region, x, y, full, doOcr, onResult)
             } else {
                 overlay?.restoreAfterScreenshot()
-                onResult("", null)
+                onResult("", null, reason)
             }
         }
+    }
+
+    /** 把系统截图错误码翻译成用户能看懂的原因，写进卡片而不是给一张黑图。 */
+    private fun shotErrorReason(code: Int): String = when (code) {
+        ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR -> "截图失败：系统内部错误"
+        ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "截图失败：无障碍权限被拒绝"
+        ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "截图失败：操作太频繁，请稍后再试"
+        ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> "截图失败：显示器无效"
+        ERROR_TAKE_SCREENSHOT_INVALID_WINDOW -> "截图失败：目标窗口无效"
+        ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "此窗口禁止截屏（FLAG_SECURE）"
+        else -> "截图失败（错误码 $code）"
     }
 
     private fun displayBounds(): IntArray {
@@ -712,7 +729,7 @@ class PickAccessibilityService : AccessibilityService() {
         y: Int,
         full: Boolean,
         doOcr: Boolean,
-        onResult: (String, Bitmap?) -> Unit,
+        onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         val sx = soft.width.toFloat() / spanW.coerceAtLeast(1)
         val sy = soft.height.toFloat() / spanH.coerceAtLeast(1)
@@ -735,7 +752,7 @@ class PickAccessibilityService : AccessibilityService() {
             runOcr(sub, sx, sy, l, t, originX, originY, x, y, full, onResult)
         } else {
             // 只截图不识别：直接把裁剪图回给 UI（用于「图片」栏）。
-            onResult("", sub)
+            onResult("", sub, null)
         }
     }
 
@@ -750,12 +767,12 @@ class PickAccessibilityService : AccessibilityService() {
         x: Int,
         y: Int,
         full: Boolean,
-        onResult: (String, Bitmap?) -> Unit,
+        onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         val engine = ocrOrNull()
         if (engine == null) {
             // 引擎不可用（初始化失败）：只回截图，不报错。
-            onResult("", sub)
+            onResult("", sub, null)
             return
         }
         runCatching { engine.recognize(sub) }
@@ -770,7 +787,7 @@ class PickAccessibilityService : AccessibilityService() {
                         }
                     }
                     Log.i(TAG, "ocr full lines=${result.lines.size} len=${sb.length}")
-                    onResult(sb.toString(), sub)
+                    onResult(sb.toString(), sub, null)
                     return@onSuccess
                 }
                 var best: String? = null
@@ -787,11 +804,11 @@ class PickAccessibilityService : AccessibilityService() {
                     }
                 }
                 Log.i(TAG, "ocr lines=${result.lines.size} best=$best")
-                onResult(best?.trim() ?: "", sub)
+                onResult(best?.trim() ?: "", sub, null)
             }
             .onFailure {
                 Debug.d(TAG, "ocr fail: ${it.message}")
-                onResult("", sub)
+                onResult("", sub, "OCR 识别失败：${it.message}")
             }
     }
 

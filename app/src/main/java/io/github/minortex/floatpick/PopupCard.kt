@@ -66,6 +66,8 @@ fun PopupCard(
      * 点选取词时为 null，只显示「文字（/ 图片）」。
      */
     ocrText: String? = null,
+    /** 截图 / OCR 失败原因；非 null 时在「OCR」「图片」栏显示原因文字，而不是黑图 / 空白。 */
+    error: String? = null,
     /** OCR 兜底时先弹占位卡片：true 表示正在识别，文字区显示「识别中…」并禁用按钮。 */
     recognizing: Boolean = false,
     /** 复制弹窗自动关闭秒数；<= 0 时不自动关闭、也不显示倒计时。 */
@@ -120,6 +122,7 @@ fun PopupCard(
                 text = text,
                 image = image,
                 ocrText = ocrText,
+                error = error,
                 recognizing = recognizing,
                 maxTextHeightDp = maxTextHeightDp,
                 onCopyText = onCopyText,
@@ -221,6 +224,7 @@ private fun PickBody(
     text: String,
     image: ImageBitmap?,
     ocrText: String?,
+    error: String?,
     recognizing: Boolean,
     maxTextHeightDp: Int,
     onCopyText: (String) -> Unit,
@@ -233,19 +237,23 @@ private fun PickBody(
     onClose: () -> Unit,
 ) {
     val rectMode = ocrText != null
-    // tab 集合：文字有内容（或没有别的可显示）时才出现；框选才有 OCR tab；有截图才有图片 tab。
+    // tab 集合：文字有内容（或没有别的可显示）时才出现；框选才有 OCR tab；
+    // 有截图、或截图/OCR 失败（error != null）时才有图片 tab。
     // OCR 关闭时 ocrText == null，于是没有 OCR tab，但截图回来的图片 tab 仍在。
     val tabs = buildList {
-        val hasOther = rectMode || image != null
+        val hasOther = rectMode || image != null || error != null
         if (text.isNotBlank() || !hasOther) add(TAB_TEXT)
         if (rectMode) add(TAB_OCR)
-        if (image != null) add(TAB_IMAGE)
+        if (image != null || error != null) add(TAB_IMAGE)
     }
     var tab by remember(popupId) {
         mutableIntStateOf(
             when {
                 TAB_TEXT in tabs && text.isNotBlank() -> TAB_TEXT
                 TAB_OCR in tabs && (recognizing || !ocrText.isNullOrBlank()) -> TAB_OCR
+                // 失败时优先落在能显示原因的 tab 上，别停在黑图。
+                error != null && TAB_OCR in tabs -> TAB_OCR
+                error != null && TAB_IMAGE in tabs -> TAB_IMAGE
                 TAB_IMAGE in tabs -> TAB_IMAGE
                 else -> tabs.first()
             },
@@ -256,6 +264,9 @@ private fun PickBody(
     val onImage = current == TAB_IMAGE
     val currentText = when (current) {
         TAB_OCR -> ocrText.orEmpty()
+        // 图片 tab 本身没有文字内容；无图时由下面的 error / 占位文案决定，
+        // 绝不能回退成文字 tab 的内容。
+        TAB_IMAGE -> ""
         else -> text
     }
     val headerLabel = when (current) {
@@ -266,6 +277,13 @@ private fun PickBody(
     val copyLabel = if (onImage) "复制图片" else "复制"
     val shareLabel = if (onImage) "分享图片" else "分享"
     val searchLabel = if (onImage) "搜图" else "搜索"
+    // 当前 tab 有没有可操作的内容：图片 tab 要有图，文字 / OCR tab 要有文字。
+    // 失败态（没图 / 没识别出文字）时按钮应禁用，避免对空内容做操作。
+    val hasContent = when (current) {
+        TAB_IMAGE -> image != null
+        TAB_OCR -> !ocrText.isNullOrBlank()
+        else -> text.isNotBlank()
+    }
     // 持有当前文字的 TextView，点「复制」时读它有没有选中片段。
     val textHolder = remember { SelectionHolder() }
 
@@ -304,8 +322,8 @@ private fun PickBody(
         }
 
         when {
-            onImage -> Image(
-                bitmap = image!!,
+            onImage && image != null -> Image(
+                bitmap = image,
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -315,6 +333,9 @@ private fun PickBody(
             else -> SelectableText(
                 text = currentText.ifBlank {
                     when {
+                        // 截图 / OCR 失败：明确显示原因，而不是空白或黑图。
+                        error != null -> error
+                        onImage -> "（没有图片）"
                         // 点选只有文字 tab；框选时只有 OCR tab 才代表"识别中"。
                         recognizing && (!rectMode || current == TAB_OCR) -> "识别中…"
                         current == TAB_OCR -> "（未识别到文字）"
@@ -338,7 +359,7 @@ private fun PickBody(
             // 按用户配置的顺序 / 开关渲染功能按钮。
             actions.visible.forEach { action ->
                 when (action) {
-                    PopupAction.Copy -> TextButton(enabled = !recognizing, onClick = {
+                    PopupAction.Copy -> TextButton(enabled = !recognizing && hasContent, onClick = {
                         if (onImage) {
                             onCopyImage?.invoke()
                         } else {
@@ -355,7 +376,7 @@ private fun PickBody(
                     PopupAction.Search -> {
                         val search = if (onImage) onSearchImage else ({ onSearchText(currentText) })
                         if (search != null) {
-                            TextButton(enabled = !recognizing, onClick = search) {
+                            TextButton(enabled = !recognizing && hasContent, onClick = search) {
                                 Icon(Icons.Rounded.Search, null)
                                 Spacer(Modifier.width(4.dp))
                                 Text(searchLabel)
@@ -363,7 +384,7 @@ private fun PickBody(
                         }
                     }
 
-                    PopupAction.Share -> TextButton(enabled = !recognizing, onClick = {
+                    PopupAction.Share -> TextButton(enabled = !recognizing && hasContent, onClick = {
                         if (onImage) onShareImage?.invoke() else onShareText(currentText)
                     }) {
                         Icon(Icons.Rounded.Share, null)

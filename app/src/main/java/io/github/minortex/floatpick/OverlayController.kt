@@ -156,6 +156,8 @@ class OverlayController(private val ctx: Context) {
         val fromClipboard: Boolean,
         val image: Bitmap?,
         val ocrText: String?,
+        /** 截图 / OCR 失败原因；非 null 时卡片显示原因文字而不是黑图 / 空白。 */
+        val error: String?,
         val autoHideSec: Int,
         val clipboardHeightDp: Int,
         val maxTextHeightDp: Int,
@@ -753,10 +755,13 @@ class OverlayController(private val ctx: Context) {
                     if (token == pickRequestId) showPopup("", false, recognizing = true)
                 }
             },
-        ) { text, image ->
+        ) { text, image, error ->
             handler.post {
                 if (token != pickRequestId) return@post
-                if (text.isBlank() && image == null) {
+                if (error != null) {
+                    // 截图 / OCR 失败：把原因显示在卡片上，而不是给一张黑图。
+                    showPopup(text, false, image, error = error)
+                } else if (text.isBlank() && image == null) {
                     hidePopup()
                     toast(
                         when {
@@ -791,12 +796,15 @@ class OverlayController(private val ctx: Context) {
                     }
                 }
             },
-        ) { a11y, ocr, image ->
+        ) { a11y, ocr, image, error ->
             handler.post {
                 if (token != pickRequestId) return@post
                 // OCR 关闭时不要显示 OCR tab（此时 service 回的 ocr 恒为空）。
                 val ocrText = if (ocrOn) ocr else null
-                if (a11y.isBlank() && ocrText.isNullOrBlank() && image == null) {
+                if (error != null) {
+                    // 截图 / OCR 失败：把原因显示在卡片上，而不是给一张黑图。
+                    showPopup(a11y, false, image, ocrText, error = error)
+                } else if (a11y.isBlank() && ocrText.isNullOrBlank() && image == null) {
                     hidePopup()
                     toast("框选区域内没识别到文字")
                 } else {
@@ -1035,18 +1043,22 @@ class OverlayController(private val ctx: Context) {
      * 我们画的黄框和十字会被一起拍进去。
      */
     fun hideForScreenshot(onReady: () -> Unit) {
-        ballVisibleBeforeShot = ball?.visibility == View.VISIBLE
-        overlayVisibleBeforeShot = selectOverlay?.visibility == View.VISIBLE
-        ball?.visibility = View.INVISIBLE
-        selectOverlay?.visibility = View.INVISIBLE
-        val v = selectOverlay ?: ball
-        if (v == null || !v.isAttachedToWindow) {
-            onReady()
-            return
+        // 可能在截图回调线程（floatpick-shot）被调用：按窗口截图失败后回退整屏截图就是这条路径。
+        // View 操作只能在主线程，所以统一 post 回主线程再执行，避免 CalledFromWrongThreadException。
+        handler.post {
+            ballVisibleBeforeShot = ball?.visibility == View.VISIBLE
+            overlayVisibleBeforeShot = selectOverlay?.visibility == View.VISIBLE
+            ball?.visibility = View.INVISIBLE
+            selectOverlay?.visibility = View.INVISIBLE
+            val v = selectOverlay ?: ball
+            if (v == null || !v.isAttachedToWindow) {
+                onReady()
+                return@post
+            }
+            // postOnAnimation 在下一帧动画回调执行，再 post 一次确保 traversal 已完成、
+            // INVISIBLE 已经提交给 SurfaceFlinger，这时截图才拿得到干净的画面。
+            v.postOnAnimation { handler.post { onReady() } }
         }
-        // postOnAnimation 在下一帧动画回调执行，再 post 一次确保 traversal 已完成、
-        // INVISIBLE 已经提交给 SurfaceFlinger，这时截图才拿得到干净的画面。
-        v.postOnAnimation { handler.post { onReady() } }
     }
 
     /** 截图结束后恢复 overlay 原来的可见性（回调可能在后台线程，这里统一 post 回主线程）。 */
@@ -1110,6 +1122,7 @@ class OverlayController(private val ctx: Context) {
             fromClipboard = false,
             image = null,
             ocrText = null,
+            error = null,
             autoHideSec = 0,
             clipboardHeightDp = 0,
             maxTextHeightDp = 160,
@@ -1155,6 +1168,7 @@ class OverlayController(private val ctx: Context) {
                         fromClipboard = data.fromClipboard,
                         image = data.image?.asImageBitmap(),
                         ocrText = data.ocrText,
+                        error = data.error,
                         recognizing = data.recognizing,
                         autoHideSeconds = data.autoHideSec,
                         clipboardHeightDp = data.clipboardHeightDp,
@@ -1248,6 +1262,7 @@ class OverlayController(private val ctx: Context) {
         fromClipboard: Boolean,
         image: Bitmap? = null,
         ocrText: String? = null,
+        error: String? = null,
         recognizing: Boolean = false,
     ) {
         val autoHideSec = Prefs.clipboardAutoHideSec(ctx).coerceIn(0, 60)
@@ -1328,7 +1343,7 @@ class OverlayController(private val ctx: Context) {
         // 更新内容状态（复用 composition，只重组变化的部分）。
         popupId += 1
         popupState.value = PopupData(
-            popupId, text, fromClipboard, image, ocrText, autoHideSec, clipboardHeightDp, maxTextHeightDp,
+            popupId, text, fromClipboard, image, ocrText, error, autoHideSec, clipboardHeightDp, maxTextHeightDp,
             recognizing,
         )
         runCatching {
