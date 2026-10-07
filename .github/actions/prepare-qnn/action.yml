@@ -49,3 +49,11 @@ runs:
           floatpick-qnn \
           bash -c 'python tools/qnn/prepare_models.py && bash tools/qnn/build_models.sh'
         QAIRT_SDK_ROOT="$QAIRT_SDK_ROOT" tools/qnn/install_models.sh
+
+    - name: Clean up QNN build inputs
+      if: steps.qnn-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        rm -rf "$RUNNER_TEMP/qairt" "$RUNNER_TEMP/qairt.zip"
+        docker image rm -f floatpick-qnn || true
