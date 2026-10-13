@@ -539,6 +539,66 @@ class PickAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * 轻点悬浮球时，对触点下面的"可点击节点"执行一次 ACTION_CLICK，实现点击透传。
+     *
+     * 不用合成手势注入：那样必须临时把球窗口置为不可触摸，回调一旦丢失就会把球卡死。
+     * 这里只遍历应用窗口（排除自家 overlay / 设置页），从触点的最深节点上溯找
+     * 第一个可点击节点点击；找不到就返回 false，球窗口全程不动。
+     */
+    fun clickAt(x: Int, y: Int): Boolean {
+        val wins = try {
+            windows
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        for (w in wins) {
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = w.root ?: continue
+            if (root.packageName == packageName) continue
+            val leaf = deepestAt(root, x, y)?.first ?: continue
+            val clickable = clickableFrom(leaf) ?: continue
+            if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                Debug.d(TAG, "clickAt ($x,$y) -> clicked ${clickable.className}")
+                return true
+            }
+        }
+        return false
+    }
+
+    /** 取包含 [x],[y] 的最深可见节点（同深取面积小者）。 */
+    private fun deepestAt(node: AccessibilityNodeInfo, x: Int, y: Int, depth: Int = 0): Pair<AccessibilityNodeInfo, Int>? {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        if (!r.contains(x, y)) return null
+        var best = node to depth
+        var bestArea = r.width().toLong() * r.height().toLong()
+        for (i in 0 until node.childCount) {
+            val c = node.getChild(i) ?: continue
+            val (hit, hitDepth) = deepestAt(c, x, y, depth + 1) ?: continue
+            val cr = Rect()
+            hit.getBoundsInScreen(cr)
+            val area = cr.width().toLong() * cr.height().toLong()
+            if (hitDepth > best.second || (hitDepth == best.second && area < bestArea)) {
+                best = hit to hitDepth
+                bestArea = area
+            }
+        }
+        return best
+    }
+
+    /** 从 [node] 向上找第一个可点击节点。 */
+    private fun clickableFrom(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        var n = node
+        while (n != null) {
+            if (n.isClickable || n.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
+                return n
+            }
+            n = n.parent
+        }
+        return null
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     /**

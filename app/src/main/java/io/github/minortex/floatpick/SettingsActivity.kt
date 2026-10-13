@@ -51,7 +51,7 @@ class SettingsActivity : ComponentActivity() {
                     val autoHide = Prefs.clipboardAutoHideSec(ctx)
                     SettingsSummaries(
                         ball = "大小 ${Prefs.ballSizeDp(ctx)}dp · 不透明度 ${Prefs.ballAlphaPct(ctx)}%",
-                        pick = "拖动取词 ${onOff(Prefs.pickOnDragEnd(ctx))} · OCR ${onOff(Prefs.ocrEnabled(ctx))}",
+                        pick = "OCR ${onOff(Prefs.ocrEnabled(ctx))}",
                         buttons = buttons,
                         clipboard = if (autoHide <= 0) "不自动关闭" else "自动关闭 ${autoHide}s",
                     )

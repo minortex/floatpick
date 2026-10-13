@@ -10,7 +10,6 @@ object Prefs {
 
     /** 取词卡片里点「复制」后，是否也弹一次剪贴板悬浮窗。 */
     const val PICK_COPY_SHOW_CLIPBOARD = "pick_copy_show_clipboard"
-    const val PICK_ON_DRAG_END = "pick_on_drag_end"
     const val AUTO_HIDE_MS = "auto_hide_ms"
 
     /**
@@ -75,7 +74,6 @@ object Prefs {
 
     const val CLIPBOARD_POPUP_DEFAULT = true
     const val PICK_COPY_SHOW_CLIPBOARD_DEFAULT = true
-    const val PICK_ON_DRAG_END_DEFAULT = true
     // OCR 默认值随本机架构匹配情况变化，不能是常量；见 ocrEnabled()。
     const val POPUP_WIDTH_PCT_DEFAULT = 92
     const val POPUP_MAX_HEIGHT_DP_DEFAULT = 320
@@ -94,9 +92,6 @@ object Prefs {
 
     fun pickCopyShowClipboard(ctx: Context): Boolean =
         get(ctx).getBoolean(PICK_COPY_SHOW_CLIPBOARD, PICK_COPY_SHOW_CLIPBOARD_DEFAULT)
-
-    fun pickOnDragEnd(ctx: Context): Boolean =
-        get(ctx).getBoolean(PICK_ON_DRAG_END, PICK_ON_DRAG_END_DEFAULT)
 
     /**
      * OCR 开关：用户没设置过时，架构匹配就默认开启。

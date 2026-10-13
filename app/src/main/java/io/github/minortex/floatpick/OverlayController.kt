@@ -352,7 +352,6 @@ class OverlayController(private val ctx: Context) {
         var downY = 0f
         var startX = 0
         var startY = 0
-        var downAt = 0L
         var dragging = false
         var selecting = false
         var diagonal = false
@@ -415,6 +414,7 @@ class OverlayController(private val ctx: Context) {
             try {
                 // 只移动 overlay 里的"球"，不 relayout 真实悬浮球窗口。
                 Trace.beginSection("floatpick.ghostBall")
+                // 手势进行中：球始终不透明，不跟随设定的透明度。
                 showGhostBall(lpNow.x + ballSize / 2f, lpNow.y + ballSize / 2f)
                 Trace.endSection()
                 if (longPressed) return  // 长按移动悬浮球：不动准星、不做命中
@@ -467,7 +467,6 @@ class OverlayController(private val ctx: Context) {
                     lastRawY = e.rawY
                     startX = lpNow!!.x
                     startY = lpNow.y
-                    downAt = SystemClock.uptimeMillis()
                     PickAccessibilityService.get()?.requestRefresh()
                     dragging = false
                     selecting = false
@@ -475,6 +474,7 @@ class OverlayController(private val ctx: Context) {
                     pressFx(true)
                     // 手势期间隐藏真实悬浮球窗口（不 relayout），改由全屏 overlay 画球。
                     v.alpha = 0f
+                    // 按住期间球绘制为完全不透明，作为按压反馈。
                     showGhostBall(lpNow!!.x + ballSize / 2f, lpNow.y + ballSize / 2f)
                     liveHit = null
                     lastQueryX = Int.MIN_VALUE
@@ -602,14 +602,13 @@ class OverlayController(private val ctx: Context) {
                         clampBall()
                         runCatching { overlayWm().updateViewLayout(v, lpNow) }
                     }
-                    val dt = SystemClock.uptimeMillis() - downAt
-                    val tap = !dragging && dt < 280
-                    val pickOnDrag = Prefs.pickOnDragEnd(ctx)
+                    val tap = !dragging
                     if (tap) {
                         hideSelectBox()
-                        pickAtBall()
-                    } else if (dragging && pickOnDrag) {
-                        // 普通拖动取词：用松手时的准星位置取。
+                        // 轻点：把这一下点击透传给球底下的元素，不取词。
+                        passTapThrough()
+                    } else if (dragging) {
+                        // 拖动取词：用松手时的准星位置取。
                         val p = aimPoint(lpNow!!)
                         val hit = PickAccessibilityService.get()?.nodeAt(p[0], p[1]) ?: liveHit
                         hideSelectBox()
@@ -732,9 +731,21 @@ class OverlayController(private val ctx: Context) {
             .commit()
     }
 
-    private fun pickAtBall() {
+    /**
+     * 轻点悬浮球：把这一下点击透传给球底下的元素。
+     * 走无障碍节点点击（ACTION_CLICK），不改球窗口的触摸属性，因此不会把球卡死；
+     * 找不到可点击节点时静默（自绘界面无法透传）。
+     */
+    private fun passTapThrough() {
         val lp = ballLp ?: return
-        pickAtPoint(lp.x + ballSize / 2, lp.y + ballSize / 2)
+        val svc = PickAccessibilityService.get()
+        if (svc == null) {
+            toast("请先开启 “悬浮取词服务”")
+            return
+        }
+        val cx = lp.x + ballSize / 2
+        val cy = lp.y + ballSize / 2
+        svc.clickAt(cx, cy)
     }
 
     private fun pickAtPoint(x: Int, y: Int) {
@@ -937,14 +948,17 @@ class OverlayController(private val ctx: Context) {
         anchorView?.visibility = View.INVISIBLE
     }
 
-    /** 拖动时显示的"球"：画在全屏 overlay 上，真实悬浮球窗口隐藏且不动。 */
+    /**
+     * 拖动/按压时显示的"球"：画在全屏 overlay 上，真实悬浮球窗口隐藏且不动。
+     * 只在手势进行中显示，一律 100% 不透明（不跟随设定的透明度）。
+     */
     private fun showGhostBall(cx: Float, cy: Float) {
         ensureSelectOverlay()
         val v = ghostBall ?: return
         val half = ballSize / 2f
         v.x = cx - half
         v.y = cy - half
-        v.alpha = ballAlpha()
+        v.alpha = 1f
         v.visibility = View.VISIBLE
     }
 

@@ -148,7 +148,6 @@ class PickSettingsActivity : ComponentActivity() {
         setContent {
             FloatPickTheme {
                 val ctx = LocalContext.current
-                var pickOnDrag by remember { mutableStateOf(Prefs.pickOnDragEnd(ctx)) }
                 var ocr by remember { mutableStateOf(Prefs.ocrEnabled(ctx)) }
                 var width by remember { mutableIntStateOf(Prefs.popupWidthPct(ctx)) }
                 var maxHeight by remember { mutableIntStateOf(Prefs.popupMaxHeightDp(ctx)) }
@@ -157,16 +156,6 @@ class PickSettingsActivity : ComponentActivity() {
                 SettingsScaffold(title = "取词", onBack = { finish() }) {
                     SectionTitle("行为")
                     SettingsCard {
-                        SettingSwitchRow(
-                            title = "拖动悬浮球松手时取词",
-                            supportingText = "未长按就拖=取词(球弹回)；长按后拖=移动球",
-                            icon = LocalIcons.Accessibility,
-                            checked = pickOnDrag,
-                            onCheckedChange = {
-                                pickOnDrag = it
-                                Prefs.get(ctx).edit().putBoolean(Prefs.PICK_ON_DRAG_END, it).apply()
-                            },
-                        )
                         SettingSwitchRow(
                             title = "OCR 兜底识别",
                             supportingText = ocrSupportText(ocrInfo, ocrSupport),

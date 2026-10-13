@@ -275,7 +275,7 @@ private fun UsageCard() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("用法", style = MaterialTheme.typography.titleMedium)
             Text("• 开启「取词服务(无障碍)」后悬浮球自动出现，不需要单独启动")
-            Text("• 轻点悬浮球：取触点下的文字")
+            Text("• 轻点悬浮球：把这一下点击传给下面的内容")
             Text("• 拖动悬浮球到文字上松手：取词，松手后球弹回原位")
             Text("• 取词拖动时停住：出现 “＋” 定位，可拖框选")
             Text("• 长按悬浮球(默认 0.5s，可设置)再拖动：移动位置，松手自动贴到屏幕左/右边")
