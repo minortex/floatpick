@@ -134,6 +134,18 @@ class OverlayController(private val ctx: Context) {
     private var lastAimLogFinalY = Int.MIN_VALUE
     private var ghostBall: ImageView? = null
 
+    // 点击透传的序号：每次注入递增，恢复球触摸属性时用它判断这次是否已被后续点击接管。
+    private var tapThroughToken = 0
+
+    /** 设为不可触摸后、注入合成点击前的等待(ms)：等窗口标志在系统侧生效。 */
+    private val tapDispatchMs = 30L
+
+    /**
+     * 恢复球触摸属性的兜底超时(ms)：合成手势通常几十毫秒返回，
+     * 但回调可能丢失，超时后必须无条件恢复，否则球会永久不可点。
+     */
+    private val tapRestoreMs = 400L
+
     // 弹窗复用同一个 ComposeView + 窗口：只更新内容状态，不再每次 setContent/addView。
     // 这样 ViewRootImpl 与 composition 都是热的，省掉首次组合/relayoutWindow#first=true 的开销。
     private var popup: FrameLayout? = null
@@ -605,8 +617,8 @@ class OverlayController(private val ctx: Context) {
                     val tap = !dragging
                     if (tap) {
                         hideSelectBox()
-                        // 轻点：把这一下点击透传给球底下的元素，不取词。
-                        passTapThrough()
+                        // 轻点：把这一下点击透传给球底下（手指所在位置）的元素，不取词。
+                        passTapThrough(e.rawX.toInt(), e.rawY.toInt())
                     } else if (dragging) {
                         // 拖动取词：用松手时的准星位置取。
                         val p = aimPoint(lpNow!!)
@@ -733,19 +745,34 @@ class OverlayController(private val ctx: Context) {
 
     /**
      * 轻点悬浮球：把这一下点击透传给球底下的元素。
-     * 走无障碍节点点击（ACTION_CLICK），不改球窗口的触摸属性，因此不会把球卡死；
-     * 找不到可点击节点时静默（自绘界面无法透传）。
+     *
+     * 走无障碍合成手势（dispatchGesture），对触摸驱动的自绘控件也有效。
+     * 注入前把球窗口临时设为不可触摸，让合成点击能落到下层；注入后立刻恢复。
+     * 恢复不依赖手势回调——回调丢失时用 [tapRestoreMs] 超时兜底，避免球永久卡住不可点。
      */
-    private fun passTapThrough() {
+    private fun passTapThrough(x: Int, y: Int) {
+        val v = ball ?: return
         val lp = ballLp ?: return
         val svc = PickAccessibilityService.get()
         if (svc == null) {
             toast("请先开启 “悬浮取词服务”")
             return
         }
-        val cx = lp.x + ballSize / 2
-        val cy = lp.y + ballSize / 2
-        svc.clickAt(cx, cy)
+        val token = ++tapThroughToken
+        // 临时不可触摸：合成的点击才不会重新落到球上。
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { overlayWm().updateViewLayout(v, lp) }
+        val restore = Runnable {
+            if (token < tapThroughToken) return@Runnable
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            runCatching { overlayWm().updateViewLayout(v, lp) }
+        }
+        // 等窗口标志生效后再注入手势，否则合成点击可能仍落在球上。
+        handler.postDelayed({
+            svc.tapAt(x, y) { handler.post(restore) }
+        }, tapDispatchMs)
+        // 兜底：无论回调是否到达，都必须在超时后恢复，否则球会变得不可点。
+        handler.postDelayed(restore, tapRestoreMs)
     }
 
     private fun pickAtPoint(x: Int, y: Int) {

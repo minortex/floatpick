@@ -2,7 +2,9 @@ package io.github.minortex.floatpick
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -540,63 +542,32 @@ class PickAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 轻点悬浮球时，对触点下面的"可点击节点"执行一次 ACTION_CLICK，实现点击透传。
+     * 轻点悬浮球时，在 [x],[y] 注入一次合成点击（tap），把这一下透传给下面的 App。
      *
-     * 不用合成手势注入：那样必须临时把球窗口置为不可触摸，回调一旦丢失就会把球卡死。
-     * 这里只遍历应用窗口（排除自家 overlay / 设置页），从触点的最深节点上溯找
-     * 第一个可点击节点点击；找不到就返回 false，球窗口全程不动。
+     * 用合成手势而不是节点点击：节点点击只对"声明自己可点击"的无障碍节点有效，
+     * 对触摸驱动的自绘控件（抽屉字母定位栏、地图、游戏等）无效。合成手势走输入系统，
+     * 与真实手指无差别。
+     *
+     * 调用方（OverlayController）必须先把球窗口设为不可触摸，否则注入的触摸会重新落到球上。
+     * [onDone] 在手势结束/取消/立即失败时都会回调一次，用于恢复球的触摸属性。
      */
-    fun clickAt(x: Int, y: Int): Boolean {
-        val wins = try {
-            windows
+    fun tapAt(x: Int, y: Int, onDone: () -> Unit): Boolean {
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, TAP_MS))
+            .build()
+        val cb = object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) = onDone()
+            override fun onCancelled(gestureDescription: GestureDescription?) = onDone()
+        }
+        return try {
+            dispatchGesture(gesture, cb, null).also {
+                if (!it) onDone()
+            }
         } catch (_: Throwable) {
-            null
-        } ?: return false
-        for (w in wins) {
-            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-            val root = w.root ?: continue
-            if (root.packageName == packageName) continue
-            val leaf = deepestAt(root, x, y)?.first ?: continue
-            val clickable = clickableFrom(leaf) ?: continue
-            if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                Debug.d(TAG, "clickAt ($x,$y) -> clicked ${clickable.className}")
-                return true
-            }
+            onDone()
+            false
         }
-        return false
-    }
-
-    /** 取包含 [x],[y] 的最深可见节点（同深取面积小者）。 */
-    private fun deepestAt(node: AccessibilityNodeInfo, x: Int, y: Int, depth: Int = 0): Pair<AccessibilityNodeInfo, Int>? {
-        val r = Rect()
-        node.getBoundsInScreen(r)
-        if (!r.contains(x, y)) return null
-        var best = node to depth
-        var bestArea = r.width().toLong() * r.height().toLong()
-        for (i in 0 until node.childCount) {
-            val c = node.getChild(i) ?: continue
-            val (hit, hitDepth) = deepestAt(c, x, y, depth + 1) ?: continue
-            val cr = Rect()
-            hit.getBoundsInScreen(cr)
-            val area = cr.width().toLong() * cr.height().toLong()
-            if (hitDepth > best.second || (hitDepth == best.second && area < bestArea)) {
-                best = hit to hitDepth
-                bestArea = area
-            }
-        }
-        return best
-    }
-
-    /** 从 [node] 向上找第一个可点击节点。 */
-    private fun clickableFrom(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        var n = node
-        while (n != null) {
-            if (n.isClickable || n.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
-                return n
-            }
-            n = n.parent
-        }
-        return null
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -885,6 +856,9 @@ class PickAccessibilityService : AccessibilityService() {
 
         /** 距上次"需要取词"多久内，无障碍事件才触发重建。 */
         private const val DEMAND_WINDOW_MS = 20_000L
+
+        /** 合成点击的手势时长(ms)。太短可能被判定为抖动，几十毫秒最接近真实轻点。 */
+        private const val TAP_MS = 40L
 
         @Volatile
         private var instance: PickAccessibilityService? = null
