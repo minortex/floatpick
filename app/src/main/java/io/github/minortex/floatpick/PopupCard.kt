@@ -246,21 +246,18 @@ private fun PickBody(
         if (rectMode) add(TAB_OCR)
         if (image != null || error != null) add(TAB_IMAGE)
     }
-    var tab by remember(popupId) {
-        mutableIntStateOf(
-            when {
-                TAB_TEXT in tabs && text.isNotBlank() -> TAB_TEXT
-                TAB_OCR in tabs && (recognizing || !ocrText.isNullOrBlank()) -> TAB_OCR
-                // 失败时优先落在能显示原因的 tab 上，别停在黑图。
-                error != null && TAB_OCR in tabs -> TAB_OCR
-                error != null && TAB_IMAGE in tabs -> TAB_IMAGE
-                TAB_IMAGE in tabs -> TAB_IMAGE
-                else -> tabs.first()
-            },
-        )
+    val preferredTab = when {
+        TAB_TEXT in tabs && text.isNotBlank() -> TAB_TEXT
+        TAB_OCR in tabs && (recognizing || !ocrText.isNullOrBlank()) -> TAB_OCR
+        // 失败时优先落在能显示原因的 tab 上，别停在黑图。
+        error != null && TAB_OCR in tabs -> TAB_OCR
+        error != null && TAB_IMAGE in tabs -> TAB_IMAGE
+        TAB_IMAGE in tabs -> TAB_IMAGE
+        else -> tabs.first()
     }
-    // tab 可能因为内容变化不存在（例如没图），兜底回文字。
-    val current = if (tab in tabs) tab else tabs.first()
+    // 同一张卡片内保持用户当前 tab；OCR / 截图异步补数据时不要自动切走。
+    var pickedTab by remember(popupId) { mutableIntStateOf(preferredTab) }
+    val current = if (pickedTab in tabs) pickedTab else preferredTab
     val onImage = current == TAB_IMAGE
     val currentText = when (current) {
         TAB_OCR -> ocrText.orEmpty()
@@ -304,7 +301,7 @@ private fun PickBody(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
-            if (recognizing) {
+            if (recognizing && current == TAB_OCR) {
                 Spacer(Modifier.width(6.dp))
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
@@ -316,7 +313,7 @@ private fun PickBody(
                 Spacer(Modifier.weight(1f))
                 tabs.forEachIndexed { i, t ->
                     if (i > 0) Spacer(Modifier.width(4.dp))
-                    TabChip(tabLabel(t), current == t) { tab = t }
+                    TabChip(tabLabel(t), current == t) { pickedTab = t }
                 }
             }
         }
@@ -359,7 +356,7 @@ private fun PickBody(
             // 按用户配置的顺序 / 开关渲染功能按钮。
             actions.visible.forEach { action ->
                 when (action) {
-                    PopupAction.Copy -> TextButton(enabled = !recognizing && hasContent, onClick = {
+                    PopupAction.Copy -> TextButton(enabled = hasContent && !(recognizing && current == TAB_OCR), onClick = {
                         if (onImage) {
                             onCopyImage?.invoke()
                         } else {
@@ -376,7 +373,7 @@ private fun PickBody(
                     PopupAction.Search -> {
                         val search = if (onImage) onSearchImage else ({ onSearchText(currentText) })
                         if (search != null) {
-                            TextButton(enabled = !recognizing && hasContent, onClick = search) {
+                            TextButton(enabled = hasContent && !(recognizing && current == TAB_OCR), onClick = search) {
                                 Icon(Icons.Rounded.Search, null)
                                 Spacer(Modifier.width(4.dp))
                                 Text(searchLabel)
@@ -384,7 +381,7 @@ private fun PickBody(
                         }
                     }
 
-                    PopupAction.Share -> TextButton(enabled = !recognizing && hasContent, onClick = {
+                    PopupAction.Share -> TextButton(enabled = hasContent && !(recognizing && current == TAB_OCR), onClick = {
                         if (onImage) onShareImage?.invoke() else onShareText(currentText)
                     }) {
                         Icon(Icons.Rounded.Share, null)

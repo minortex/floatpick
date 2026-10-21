@@ -499,6 +499,7 @@ class PickAccessibilityService : AccessibilityService() {
         x: Int,
         y: Int,
         onPending: () -> Unit,
+        onShot: (Bitmap) -> Unit,
         onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         val sync = pickTextAt(x, y)
@@ -516,7 +517,7 @@ class PickAccessibilityService : AccessibilityService() {
         val region = hit?.bounds?.let { Rect(it) }
             ?: Rect(x - dp(200), y - dp(90), x + dp(200), y + dp(90))
         Debug.d(TAG, "shot region=$region node=${hit?.bounds} doOcr=$doOcr")
-        ocrRegion(region, x, y, false, doOcr, onResult)
+        ocrRegion(region, x, y, false, doOcr, onShot, onResult)
     }
 
     /**
@@ -529,6 +530,7 @@ class PickAccessibilityService : AccessibilityService() {
     fun pickRectAsync(
         sel: Rect,
         onPending: (String) -> Unit,
+        onShot: (Bitmap) -> Unit,
         onResult: (String, String, Bitmap?, String?) -> Unit,
     ) {
         val a11y = pickTextInRect(sel)
@@ -536,7 +538,7 @@ class PickAccessibilityService : AccessibilityService() {
         // 无论是否 OCR，都要截图（图片栏）。OCR 关闭时跳过识别，只回无障碍文字 + 图片。
         val doOcr = ocrEnabled()
         if (doOcr) onPending(a11y)
-        ocrRegion(sel, sel.centerX(), sel.centerY(), true, doOcr) { ocrText, bmp, err ->
+        ocrRegion(sel, sel.centerX(), sel.centerY(), true, doOcr, onShot) { ocrText, bmp, err ->
             onResult(a11y, ocrText, bmp, err)
         }
     }
@@ -585,6 +587,7 @@ class PickAccessibilityService : AccessibilityService() {
         y: Int,
         full: Boolean,
         doOcr: Boolean,
+        onShot: (Bitmap) -> Unit,
         onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -600,7 +603,7 @@ class PickAccessibilityService : AccessibilityService() {
                 takeScreenshotOfWindow(
                     win.id,
                     shotExecutor,
-                    shotCallback(region, x, y, win, full, doOcr, onResult),
+                    shotCallback(region, x, y, win, full, doOcr, onShot, onResult),
                 )
             }.onFailure {
                 Log.w(TAG, "takeScreenshotOfWindow threw: ${it.message}")
@@ -609,7 +612,7 @@ class PickAccessibilityService : AccessibilityService() {
         } else {
             // 只能整屏截图（Android < 14，或找不到目标窗口）：
             // 先把自己的 overlay 藏起来，否则黄框 / 十字会被拍进图里。
-            takeFullScreenshot(region, x, y, full, doOcr, onResult)
+            takeFullScreenshot(region, x, y, full, doOcr, onShot, onResult)
         }
     }
 
@@ -623,6 +626,7 @@ class PickAccessibilityService : AccessibilityService() {
         y: Int,
         full: Boolean,
         doOcr: Boolean,
+        onShot: (Bitmap) -> Unit,
         onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         val shoot: () -> Unit = {
@@ -630,7 +634,7 @@ class PickAccessibilityService : AccessibilityService() {
                 takeScreenshot(
                     Display.DEFAULT_DISPLAY,
                     shotExecutor,
-                    shotCallback(region, x, y, null, full, doOcr, onResult),
+                    shotCallback(region, x, y, null, full, doOcr, onShot, onResult),
                 )
             }.onFailure {
                 overlay?.restoreAfterScreenshot()
@@ -650,6 +654,7 @@ class PickAccessibilityService : AccessibilityService() {
         win: AccessibilityWindowInfo?,
         full: Boolean,
         doOcr: Boolean,
+        onShot: (Bitmap) -> Unit,
         onResult: (String, Bitmap?, String?) -> Unit,
     ): TakeScreenshotCallback = object : TakeScreenshotCallback {
         override fun onSuccess(result: ScreenshotResult) {
@@ -685,7 +690,7 @@ class PickAccessibilityService : AccessibilityService() {
                 spanW = d[0]
                 spanH = d[1]
             }
-            handleShot(soft, region, originX, originY, spanW, spanH, x, y, full, doOcr, onResult)
+            handleShot(soft, region, originX, originY, spanW, spanH, x, y, full, doOcr, onShot, onResult)
         }
 
         override fun onFailure(errorCode: Int) {
@@ -694,7 +699,7 @@ class PickAccessibilityService : AccessibilityService() {
             // 安全窗口（FLAG_SECURE）连整屏截图都是黑图，回退没意义，直接把原因回给 UI。
             if (win != null && errorCode != ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) {
                 // 窗口截图失败 -> 退回整屏截图（takeFullScreenshot 会先藏 overlay）。
-                takeFullScreenshot(region, x, y, full, doOcr, onResult)
+                takeFullScreenshot(region, x, y, full, doOcr, onShot, onResult)
             } else {
                 overlay?.restoreAfterScreenshot()
                 onResult("", null, reason)
@@ -757,6 +762,7 @@ class PickAccessibilityService : AccessibilityService() {
         y: Int,
         full: Boolean,
         doOcr: Boolean,
+        onShot: (Bitmap) -> Unit,
         onResult: (String, Bitmap?, String?) -> Unit,
     ) {
         val sx = soft.width.toFloat() / spanW.coerceAtLeast(1)
@@ -777,6 +783,8 @@ class PickAccessibilityService : AccessibilityService() {
             }
         }
         if (doOcr) {
+            // 图片先交给 UI，OCR 继续在后台跑，避免识别慢时图片 tab 一直出不来。
+            onShot(sub)
             runOcr(sub, sx, sy, l, t, originX, originY, x, y, full, onResult)
         } else {
             // 只截图不识别：直接把裁剪图回给 UI（用于「图片」栏）。

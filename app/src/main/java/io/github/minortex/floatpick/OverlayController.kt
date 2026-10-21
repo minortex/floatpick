@@ -784,13 +784,28 @@ class OverlayController(private val ctx: Context) {
         }
         val token = ++pickRequestId
         val ocrOn = ocrEnabled()
+        var pendingShown = false
         // 无障碍有文本直接用；没有(如 QQ 群名自绘 View)就截图 OCR 兜底。
         svc.pickTextAtAsync(
             x, y,
             // 需要 OCR：先弹「识别中」占位卡片，别让用户干等。
             onPending = {
+                pendingShown = true
                 handler.post {
                     if (token == pickRequestId) showPopup("", false, recognizing = true)
+                }
+            },
+            onShot = { image ->
+                handler.post {
+                    if (token == pickRequestId) {
+                        showPopup(
+                            "",
+                            false,
+                            image = image,
+                            recognizing = true,
+                            newCard = false,
+                        )
+                    }
                 }
             },
         ) { text, image, error ->
@@ -798,7 +813,7 @@ class OverlayController(private val ctx: Context) {
                 if (token != pickRequestId) return@post
                 if (error != null) {
                     // 截图 / OCR 失败：把原因显示在卡片上，而不是给一张黑图。
-                    showPopup(text, false, image, error = error)
+                    showPopup(text, false, image, error = error, newCard = !pendingShown)
                 } else if (text.isBlank() && image == null) {
                     hidePopup()
                     toast(
@@ -810,7 +825,7 @@ class OverlayController(private val ctx: Context) {
                     )
                 } else {
                     // OCR 场景同时带上裁剪图，卡片里可切换「文字/图片」。
-                    showPopup(text, false, image)
+                    showPopup(text, false, image, newCard = !pendingShown)
                 }
             }
         }
@@ -824,13 +839,31 @@ class OverlayController(private val ctx: Context) {
         }
         val token = ++pickRequestId
         val ocrOn = ocrEnabled()
+        var pendingShown = false
+        var pendingA11y = ""
         svc.pickRectAsync(
             sel,
             // 先弹卡片：文字 tab 立刻显示无障碍结果，OCR tab 显示「识别中」。
             onPending = { a11y ->
+                pendingShown = true
+                pendingA11y = a11y
                 handler.post {
                     if (token == pickRequestId) {
                         showPopup(a11y, false, image = null, ocrText = "", recognizing = true)
+                    }
+                }
+            },
+            onShot = { image ->
+                handler.post {
+                    if (token == pickRequestId) {
+                        showPopup(
+                            pendingA11y,
+                            false,
+                            image = image,
+                            ocrText = "",
+                            recognizing = true,
+                            newCard = false,
+                        )
                     }
                 }
             },
@@ -841,12 +874,12 @@ class OverlayController(private val ctx: Context) {
                 val ocrText = if (ocrOn) ocr else null
                 if (error != null) {
                     // 截图 / OCR 失败：把原因显示在卡片上，而不是给一张黑图。
-                    showPopup(a11y, false, image, ocrText, error = error)
+                    showPopup(a11y, false, image, ocrText, error = error, newCard = !pendingShown)
                 } else if (a11y.isBlank() && ocrText.isNullOrBlank() && image == null) {
                     hidePopup()
                     toast("框选区域内没识别到文字")
                 } else {
-                    showPopup(a11y, false, image, ocrText)
+                    showPopup(a11y, false, image, ocrText, newCard = !pendingShown)
                 }
             }
         }
@@ -1305,6 +1338,7 @@ class OverlayController(private val ctx: Context) {
         ocrText: String? = null,
         error: String? = null,
         recognizing: Boolean = false,
+        newCard: Boolean = true,
     ) {
         val autoHideSec = Prefs.clipboardAutoHideSec(ctx).coerceIn(0, 60)
         val clipboardHeightDp = Prefs.clipboardHeightDp(ctx).coerceIn(0, 24)
@@ -1382,7 +1416,7 @@ class OverlayController(private val ctx: Context) {
         }
         popupLp = lp
         // 更新内容状态（复用 composition，只重组变化的部分）。
-        popupId += 1
+        if (newCard) popupId += 1
         popupState.value = PopupData(
             popupId, text, fromClipboard, image, ocrText, error, autoHideSec, clipboardHeightDp, maxTextHeightDp,
             recognizing,
