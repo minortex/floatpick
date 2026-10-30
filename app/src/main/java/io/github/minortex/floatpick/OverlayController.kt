@@ -1302,7 +1302,8 @@ class OverlayController(private val ctx: Context) {
             setViewTreeViewModelStoreOwner(overlayOwner)
             setViewTreeSavedStateRegistryOwner(overlayOwner)
             addView(cv)
-            // 取词卡片才有"点空白关闭"；复制栏窗口只有卡片大小，窗口外触摸会穿透。
+            // 取词卡片"点空白关闭"；复制栏只在倒计时期间接住卡片外的触摸并关闭，
+            // 没开倒计时时窗口外触摸直接穿透。
             setOnKeyListener { _, keyCode, ev ->
                 if (keyCode == KeyEvent.KEYCODE_BACK && ev.action == KeyEvent.ACTION_UP &&
                     popupState.value?.fromClipboard == false
@@ -1314,17 +1315,28 @@ class OverlayController(private val ctx: Context) {
                 }
             }
             setOnTouchListener { _, ev ->
-                if (popupState.value?.fromClipboard != false) return@setOnTouchListener false
-                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val data = popupState.value ?: return@setOnTouchListener false
+                if (ev.actionMasked != MotionEvent.ACTION_DOWN) return@setOnTouchListener false
+                // 复制栏倒计时期间窗口铺满全屏，能走到根视图的触摸必然落在卡片外 → 直接关闭。
+                // 没开倒计时时窗口只有卡片大小，窗口外触摸穿透给下层 App，卡内触摸由 Compose 消费。
+                if (data.fromClipboard) {
+                    if (data.autoHideSec > 0) {
+                        dismissPopup()
+                        true
+                    } else {
+                        false
+                    }
+                } else {
                     val c = popupCard
                     val inside = c != null && ev.x >= c.left && ev.x <= c.right &&
                             ev.y >= c.top && ev.y <= c.bottom
                     if (!inside) {
                         dismissPopup()
-                        return@setOnTouchListener true
+                        true
+                    } else {
+                        false
                     }
                 }
-                false
             }
         }
         popup = root
@@ -1354,8 +1366,9 @@ class OverlayController(private val ctx: Context) {
         val cv = popupCard ?: return
 
         // 取词卡片：窗口铺满全屏，点空白处=关闭。
-        // 复制栏：窗口只覆盖卡片本身，配合 FLAG_NOT_TOUCH_MODAL 让卡片外的触摸
-        // 直接落到下面的 App / 输入法，复制过程中不会被打断。
+        // 复制栏：没开倒计时时窗口只覆盖卡片本身，配合 FLAG_NOT_TOUCH_MODAL 让卡片外的触摸
+        // 直接落到下面的 App / 输入法，复制过程中不会被打断；
+        // 开了倒计时则窗口铺满全屏，卡片外的触摸用来立即关闭弹窗。
         val bottomInset = dp(16) // 底部留给 home 手势
         val windowW = screen.width()
         val pad = dp(POPUP_SHADOW_PADDING_DP)
@@ -1369,15 +1382,19 @@ class OverlayController(private val ctx: Context) {
         val contentW = cardW + pad * 2
         // 让可见卡片(扣掉给阴影预留的 padding)顶到状态栏下沿。
         val cardTopY = maxOf(0, statusBarHeight() - pad)
+        val catchOutside = fromClipboard && autoHideSec > 0
 
-        val cardLp = if (fromClipboard) {
-            // 窗口本身就是卡片大小，内容直接填满窗口。
-            FrameLayout.LayoutParams(
+        val cardLp = when {
+            catchOutside -> FrameLayout.LayoutParams(contentW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                // 窗口铺满全屏，用边距把卡片摆回原来贴顶居中的位置。
+                leftMargin = (windowW - contentW) / 2
+                topMargin = cardTopY
+            }
+            fromClipboard -> FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
             )
-        } else {
-            FrameLayout.LayoutParams(contentW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            else -> FrameLayout.LayoutParams(contentW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.CENTER // 取词弹窗始终垂直居中
             }
         }
@@ -1387,18 +1404,21 @@ class OverlayController(private val ctx: Context) {
         cv.layoutParams = cardLp
 
         val lp = if (fromClipboard) {
-            // 只覆盖卡片：宽度=卡片+阴影 padding，高度 wrap。
-            overlayParams(contentW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            // 倒计时期间铺满全屏接住卡片外的触摸；否则只覆盖卡片（宽度=卡片+阴影 padding，高度 wrap）。
+            overlayParams(
+                if (catchOutside) windowW else contentW,
+                if (catchOutside) screen.height() - bottomInset else FrameLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = (windowW - contentW) / 2
-                y = cardTopY
+                x = if (catchOutside) 0 else (windowW - contentW) / 2
+                y = if (catchOutside) 0 else cardTopY
                 // 弹窗用普通应用 overlay，且不盖手势条 → 边缘返回手势仍然归系统。
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 }
                 // 保留 overlayParams 里的 FLAG_NOT_FOCUSABLE：
                 // 复制栏不成为焦点窗口，输入法键盘不会被折叠。
-                // 保留 FLAG_NOT_TOUCH_MODAL：卡片外的触摸落到下面的 App / 输入法。
+                // 保留 FLAG_NOT_TOUCH_MODAL：没开倒计时时卡片外的触摸落到下面的 App / 输入法。
             }
         } else {
             // 取词卡片：铺满全屏，点空白处关闭。
