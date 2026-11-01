@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -322,9 +323,13 @@ private fun PickBody(
             onImage && image != null -> Image(
                 bitmap = image,
                 contentDescription = null,
+                // 按宽铺满，但限制最大高度：大截图按原比例太高时会被整体缩到框内，
+                // 否则会把下面的功能按钮顶出屏幕。
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp)
+                    .heightIn(max = maxTextHeightDp.dp)
                     .clip(MaterialTheme.shapes.medium),
             )
             else -> SelectableText(
