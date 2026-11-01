@@ -1273,6 +1273,10 @@ class OverlayController(private val ctx: Context) {
                             shareText(value)
                             hidePopup()
                         },
+                        onOpenUrl = { url ->
+                            openUrl(url)
+                            hidePopup()
+                        },
                         onCopyImage = {
                             copyImageToClipboard(data.image)
                             hidePopup()
@@ -1493,6 +1497,15 @@ class OverlayController(private val ctx: Context) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         }
+    }
+
+    /** 打开取词卡片里点中的链接（交给系统浏览器 / 默认浏览器处理）。 */
+    private fun openUrl(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }.onFailure { toast("无法打开链接") }
     }
 
     private fun shareImage(bmp: Bitmap?) {

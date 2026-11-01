@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -42,6 +45,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -80,6 +90,8 @@ fun PopupCard(
     onCopyText: (String) -> Unit,
     onSearchText: (String) -> Unit,
     onShareText: (String) -> Unit,
+    /** 文字里的链接被点按：用浏览器打开该 url。 */
+    onOpenUrl: (String) -> Unit,
     /** 有图片时：把图片本身复制进剪贴板；null 表示当前不能复制图片。 */
     onCopyImage: (() -> Unit)? = null,
     /** 有图片时：分享图片本身；null 表示当前不能分享图片。 */
@@ -129,6 +141,7 @@ fun PopupCard(
                 onCopyText = onCopyText,
                 onSearchText = onSearchText,
                 onShareText = onShareText,
+                onOpenUrl = onOpenUrl,
                 onCopyImage = onCopyImage,
                 onSearchImage = onSearchImage,
                 onShareImage = onShareImage,
@@ -231,6 +244,7 @@ private fun PickBody(
     onCopyText: (String) -> Unit,
     onSearchText: (String) -> Unit,
     onShareText: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onCopyImage: (() -> Unit)?,
     onSearchImage: (() -> Unit)?,
     onShareImage: (() -> Unit)?,
@@ -345,6 +359,7 @@ private fun PickBody(
                     }
                 },
                 holder = textHolder,
+                onOpenLink = onOpenUrl,
                 // 只给最大高度，滚动交给 BasicTextField 自己：
                 // 这样拖动选区手柄到边缘时，文本框会跟着自动滚动。
                 modifier = Modifier
@@ -440,11 +455,21 @@ private class SelectionHolder {
 private fun SelectableText(
     text: String,
     holder: SelectionHolder,
+    onOpenLink: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    // 自动识别文字里的链接（http(s):// 或 www. 开头）。
+    val links = remember(text) { findLinks(text) }
     // 文字变了（切 tab / 换内容）就重建状态，选中范围一起重置。
-    var value by remember(text) { mutableStateOf(TextFieldValue(text)) }
+    // 链接用 SpanStyle（主题色 + 下划线）高亮，随 TextFieldValue 一起渲染。
+    var value by remember(text, links, linkColor) {
+        mutableStateOf(TextFieldValue(buildLinkedText(text, links, linkColor)))
+    }
     SideEffect { holder.update(value) }
+
+    // 最近一次排版结果，用来把点按坐标换算成字符下标，判断是否点中链接。
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
 
     BasicTextField(
         value = value,
@@ -457,9 +482,98 @@ private fun SelectableText(
             color = MaterialTheme.colorScheme.onSurface,
         ),
         cursorBrush = SolidColor(Color.Transparent),
-        modifier = modifier,
+        onTextLayout = { layout = it },
+        modifier = modifier.pointerInput(text) {
+            if (links.isEmpty()) return@pointerInput
+            // 只拦截「点按落在链接上」这一种手势：抬起时若命中链接，就消费掉这次
+            // 抬起（文本框不会把它当成放置光标），改为打开链接；拖动 / 长按选字
+            // （移动超过 touchSlop）则不拦截，交给文本框原本的选择逻辑。
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var isTap = true
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                        isTap = false
+                    }
+                    if (!change.pressed) {
+                        if (isTap) {
+                            val lr = layout
+                            val link = lr?.linkAt(change.position, links)
+                            if (link != null) {
+                                onOpenLink(link.url)
+                                change.consume()
+                            }
+                        }
+                        break
+                    }
+                }
+            }
+        },
     )
 }
+
+/** 文本里的一个链接：字符区间 [range] + 实际要打开的 url。 */
+private class TextLink(val range: IntRange, val url: String)
+
+/**
+ * 点按位置是否真的落在某个链接的**字形包围盒**内。
+ *
+ * 不能用 [TextLayoutResult.getOffsetForPosition]：它只会给出"最近的字符"，
+ * 点在链接右侧空白、或上下紧贴那一行时也会落到链接首尾字符上，导致误触发。
+ * 这里逐个字符取包围盒做命中判定，范围就贴在链接本身，不会外扩。
+ */
+private fun TextLayoutResult.linkAt(position: Offset, links: List<TextLink>): TextLink? {
+    val length = layoutInput.text.length
+    for (link in links) {
+        val start = link.range.first.coerceIn(0, (length - 1).coerceAtLeast(0))
+        val end = link.range.last.coerceIn(0, (length - 1).coerceAtLeast(0))
+        if (start > end) continue
+        for (i in start..end) {
+            val box = getBoundingBox(i)
+            if (position.x >= box.left && position.x <= box.right &&
+                position.y >= box.top && position.y <= box.bottom
+            ) {
+                return link
+            }
+        }
+    }
+    return null
+}
+
+// 识别 http(s):// 与 www. 开头的链接。捡词文本里最常见，误报低；
+// 排除空白、尖括号、引号以及 CJK 标点 / 全角区，避免把后面中文一起吞进去。
+private val LINK_REGEX = Regex(
+    """(?i)(?:https?://|www\.)[^\s<>"'\u3000-\u303F\uFF00-\uFFEF]+""",
+)
+
+private fun findLinks(text: String): List<TextLink> {
+    if (text.isEmpty()) return emptyList()
+    return LINK_REGEX.findAll(text).mapNotNull { m ->
+        // 去掉链接尾部的标点（句号、逗号、右括号等），这些通常不属于链接本体。
+        val raw = m.value.trimEnd(
+            '.', ',', ';', ':', '!', '?', ')', ']', '}', '。', '，', '；', '：', '！', '？', '、',
+        )
+        if (raw.isEmpty()) return@mapNotNull null
+        val start = m.range.first
+        val url = if (raw.startsWith("www.", ignoreCase = true)) "http://$raw" else raw
+        TextLink(start until start + raw.length, url)
+    }.toList()
+}
+
+/** 把 [text] 原样输出，并给 [links] 区间加上主题色 + 下划线样式（自动高亮）。 */
+private fun buildLinkedText(text: String, links: List<TextLink>, linkColor: Color): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        links.forEach { link ->
+            addStyle(
+                SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+                link.range.first,
+                link.range.last + 1,
+            )
+        }
+    }
 
 /** 复制栏专用：比 TextButton 矮很多（TextButton 有 48dp 最小触控高度）。 */
 @Composable
