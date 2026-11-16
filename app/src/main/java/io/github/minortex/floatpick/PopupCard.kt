@@ -3,6 +3,7 @@ package io.github.minortex.floatpick
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.HapticFeedbackConstants
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.compose.foundation.Image
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -180,6 +182,7 @@ private fun ClipboardBar(
 ) {
     // 按设置倒计时后自动关闭（0 = 不自动关闭）。
     var secondsLeft by remember(popupId) { mutableStateOf(autoHideSeconds) }
+    val clickHaptic = rememberClickHaptic()
     if (autoHideSeconds > 0) {
         LaunchedEffect(popupId, autoHideSeconds) {
             while (secondsLeft > 0) {
@@ -195,8 +198,9 @@ private fun ClipboardBar(
             .padding(
                 start = 12.dp,
                 end = 4.dp,
-                top = clipboardHeightDp.coerceAtLeast(0).dp,
-                bottom = clipboardHeightDp.coerceAtLeast(0).dp,
+                // 用户配置的高度基础上再加 1dp（上下共 +2dp），图标不显得挤。
+                top = clipboardHeightDp.coerceAtLeast(0).dp + 1.dp,
+                bottom = clipboardHeightDp.coerceAtLeast(0).dp + 1.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -205,7 +209,10 @@ private fun ClipboardBar(
             modifier = Modifier
                 .weight(1f)
                 .clip(MaterialTheme.shapes.small)
-                .clickable(enabled = onOpenText != null) { onOpenText?.invoke() }
+                .clickable(enabled = onOpenText != null) {
+                    clickHaptic()
+                    onOpenText?.invoke()
+                }
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -229,7 +236,7 @@ private fun ClipboardBar(
             when (action) {
                 PopupAction.Search -> CompactAction(onSearch, Icons.Rounded.Search, "搜索")
                 PopupAction.Share -> CompactAction(onShare, Icons.Rounded.Share, "分享")
-                PopupAction.Close -> CompactAction(onClose, Icons.Rounded.Close)
+                PopupAction.Close -> CompactAction(onClose, Icons.Rounded.Close, "关闭")
                 PopupAction.Copy -> Unit
             }
         }
@@ -316,6 +323,8 @@ private fun PickBody(
     }
     // 持有当前的系统 EditText，点「复制」时读选中片段 / 用户改过的全文。
     val textHolder = remember { TextEditorHolder() }
+    // 底部按钮点击统一给一下系统轻触反馈。
+    val clickHaptic = rememberClickHaptic()
 
     Column(
         modifier = Modifier
@@ -413,6 +422,7 @@ private fun PickBody(
                         PopupAction.Copy -> TextButton(
                             enabled = hasContent && !(recognizing && current == TAB_OCR),
                             onClick = {
+                                clickHaptic()
                                 if (onImage) {
                                     onCopyImage()
                                 } else {
@@ -429,6 +439,7 @@ private fun PickBody(
                         PopupAction.Search -> TextButton(
                             enabled = hasContent && !(recognizing && current == TAB_OCR),
                             onClick = {
+                                clickHaptic()
                                 if (onImage) {
                                     onSearchImage()
                                 } else {
@@ -444,6 +455,7 @@ private fun PickBody(
                         PopupAction.Share -> TextButton(
                             enabled = hasContent && !(recognizing && current == TAB_OCR),
                             onClick = {
+                                clickHaptic()
                                 if (onImage) {
                                     onShareImage()
                                 } else {
@@ -456,7 +468,10 @@ private fun PickBody(
                             Text(shareLabel)
                         }
 
-                        PopupAction.Close -> TextButton(onClick = onClose) {
+                        PopupAction.Close -> TextButton(onClick = {
+                            clickHaptic()
+                            onClose()
+                        }) {
                             Icon(Icons.Rounded.Close, null)
                         }
                     }
@@ -474,8 +489,12 @@ private fun EditAction(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val clickHaptic = rememberClickHaptic()
     IconButton(
-        onClick = onClick,
+        onClick = {
+            clickHaptic()
+            onClick()
+        },
         enabled = enabled,
         // 和旁边的 TextButton 一致：可用时用主题主色，禁用时按内容色置灰。
         colors = IconButtonDefaults.iconButtonColors(
@@ -671,25 +690,37 @@ private fun SystemTextEditor(
     )
 }
 
-/** 复制栏专用：比 TextButton 矮很多（TextButton 有 48dp 最小触控高度）。 */
+/**
+ * 按钮点击统一用系统的轻触反馈：不需要 VIBRATE 权限，
+ * HyperOS 会按系统“触感反馈”开关和强度档位播放。
+ */
+@Composable
+private fun rememberClickHaptic(): () -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        { view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
+    }
+}
+
+/** 复制栏专用：只显示图标，比 TextButton 矮很多（TextButton 有 48dp 最小触控高度）。 */
 @Composable
 private fun CompactAction(
     onClick: () -> Unit,
     icon: ImageVector,
-    label: String? = null,
+    contentDescription: String,
 ) {
+    val clickHaptic = rememberClickHaptic()
     Row(
         modifier = Modifier
             .clip(MaterialTheme.shapes.extraSmall)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .clickable {
+                clickHaptic()
+                onClick()
+            }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
-        if (label != null) {
-            Spacer(Modifier.width(4.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
-        }
+        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -700,6 +731,7 @@ private fun TabChip(label: String, selected: Boolean, onClick: () -> Unit) {
     else MaterialTheme.colorScheme.surfaceVariant
     val fg = if (selected) MaterialTheme.colorScheme.onPrimary
     else MaterialTheme.colorScheme.onSurfaceVariant
+    val clickHaptic = rememberClickHaptic()
     Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,
@@ -707,7 +739,10 @@ private fun TabChip(label: String, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .clip(MaterialTheme.shapes.small)
             .background(bg)
-            .clickable(onClick = onClick)
+            .clickable {
+                clickHaptic()
+                onClick()
+            }
             .padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
