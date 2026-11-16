@@ -243,6 +243,33 @@ class PickAccessibilityService : AccessibilityService() {
         bg.post(refreshRunnable)
     }
 
+    // ------------------------------------------------------------------ 取词 Activity 的桥
+
+    /** 取词 Activity 在前台：收起悬浮球（overlay 层级永远在 Activity 之上）。 */
+    fun hideBallForPick() {
+        overlay?.hideBallForPick()
+    }
+
+    /** 取词 Activity 关掉后挂回悬浮球。 */
+    fun restoreBallAfterPick() {
+        overlay?.restoreBallAfterPick()
+    }
+
+    /** 用户关掉取词 Activity：作废进行中的截图 / OCR。 */
+    fun dismissPick(sessionId: Long) {
+        overlay?.dismissPick(sessionId)
+    }
+
+    /** 取词卡片复制了文字：按设置决定要不要再弹剪贴板条。 */
+    fun noteOwnClipboardCopy(text: String) {
+        overlay?.noteOwnClipboardCopy(text)
+    }
+
+    /** 取词卡片复制了图片：别让剪贴板监听再弹一次文字卡片。 */
+    fun noteOwnClipboardImageCopy() {
+        overlay?.noteOwnClipboardImageCopy()
+    }
+
     // ------------------------------------------------------------------ 缓存
 
     private fun rebuildCache() {

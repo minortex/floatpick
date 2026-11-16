@@ -1,11 +1,13 @@
 package io.github.minortex.floatpick
 
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,17 +19,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,23 +39,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 
 /** 卡片外围留给阴影的 padding(dp)，OverlayController 需要按它算窗口大小。 */
@@ -63,14 +58,49 @@ private const val TAB_TEXT = 0
 private const val TAB_OCR = 1
 private const val TAB_IMAGE = 2
 
-/** 复制后 / 取词后弹出的 MD3 操作卡片。 */
+/** 剪贴板悬浮条：复制后自动弹出的单行卡片。 */
 @Composable
-fun PopupCard(
-    /** 每次弹出递增：用于重置倒计时 / tab 等随卡片复用的状态。 */
+fun ClipboardCard(
+    /** 每次弹出递增：用于重置倒计时。 */
     popupId: Long = 0L,
     text: String,
-    fromClipboard: Boolean,
-    /** OCR 兜底时带回来的裁剪图；非 null 时取词卡片提供「文字/图片」切换。 */
+    /** 自动关闭秒数；<= 0 时不自动关闭、也不显示倒计时。 */
+    autoHideSeconds: Int = 5,
+    /** 卡片上下各加的 dp。 */
+    clipboardHeightDp: Int = 4,
+    /** 点文字区域时展开成完整取词 Activity；null 表示不可点。 */
+    onOpenText: (() -> Unit)? = null,
+    onSearch: () -> Unit,
+    onShare: () -> Unit,
+    /** 功能按钮的排序 + 开关配置。 */
+    actions: PopupActionConfig = PopupActionConfig(),
+    onClose: () -> Unit,
+) {
+    CardSurface {
+        ClipboardBar(
+            popupId = popupId,
+            text = text,
+            autoHideSeconds = autoHideSeconds,
+            clipboardHeightDp = clipboardHeightDp,
+            onOpenText = onOpenText,
+            onSearch = onSearch,
+            onShare = onShare,
+            actions = actions,
+            onClose = onClose,
+        )
+    }
+}
+
+/**
+ * 取词卡片：[PickActivity] 的全屏半透明窗口里居中显示。
+ * 点选=文字(+图片)；框选=文字 / OCR / 图片 三个 tab。
+ */
+@Composable
+fun PickCard(
+    /** 每次取词递增：用于重置 tab / 文字选择等随卡片复用的状态。 */
+    popupId: Long = 0L,
+    text: String,
+    /** OCR 兜底时带回来的裁剪图；非 null 时提供「文字/图片」切换。 */
     image: ImageBitmap? = null,
     /**
      * 框选模式：非 null 时显示「文字 / OCR / 图片」三个 tab。
@@ -79,34 +109,48 @@ fun PopupCard(
     ocrText: String? = null,
     /** 截图 / OCR 失败原因；非 null 时在「OCR」「图片」栏显示原因文字，而不是黑图 / 空白。 */
     error: String? = null,
-    /** OCR 兜底时先弹占位卡片：true 表示正在识别，文字区显示「识别中…」并禁用按钮。 */
+    /** OCR 进行中：文字区显示「识别中…」并禁用按钮。 */
     recognizing: Boolean = false,
-    /** 复制弹窗自动关闭秒数；<= 0 时不自动关闭、也不显示倒计时。 */
-    autoHideSeconds: Int = 5,
-    /** 复制弹窗额外高度：卡片上下各加的 dp。 */
-    clipboardHeightDp: Int = 4,
-    /** 取词弹窗文字区最大高度(dp)：超过就在卡片内滚动，不截断。 */
+    /** 文字区最大高度(dp)：超过就在卡片内滚动，不截断。 */
     maxTextHeightDp: Int = 320,
     onCopyText: (String) -> Unit,
     onSearchText: (String) -> Unit,
     onShareText: (String) -> Unit,
-    /** 文字里的链接被点按：用浏览器打开该 url。 */
-    onOpenUrl: (String) -> Unit,
-    /** 有图片时：把图片本身复制进剪贴板；null 表示当前不能复制图片。 */
-    onCopyImage: (() -> Unit)? = null,
-    /** 有图片时：分享图片本身；null 表示当前不能分享图片。 */
-    onShareImage: (() -> Unit)? = null,
-    /** 有图片时：以图搜图；null 表示当前不可用。 */
-    onSearchImage: (() -> Unit)? = null,
-    /** 剪贴板弹窗：点文字区域时展开成完整取词卡片；null 表示不可点。 */
-    onOpenClipboardText: (() -> Unit)? = null,
+    /** 图片 tab 的动作；没有图片时按钮会由 [PickBody] 禁用。 */
+    onCopyImage: () -> Unit,
+    onShareImage: () -> Unit,
+    onSearchImage: () -> Unit,
     /** 功能按钮的排序 + 开关配置。 */
     actions: PopupActionConfig = PopupActionConfig(),
     onClose: () -> Unit,
 ) {
+    CardSurface {
+        PickBody(
+            popupId = popupId,
+            text = text,
+            image = image,
+            ocrText = ocrText,
+            error = error,
+            recognizing = recognizing,
+            maxTextHeightDp = maxTextHeightDp,
+            onCopyText = onCopyText,
+            onSearchText = onSearchText,
+            onShareText = onShareText,
+            onCopyImage = onCopyImage,
+            onSearchImage = onSearchImage,
+            onShareImage = onShareImage,
+            actions = actions,
+            onClose = onClose,
+        )
+    }
+}
+
+/** 带阴影的 MD3 卡片外壳：剪贴板条和取词卡片共用。 */
+@Composable
+private fun CardSurface(content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
-            // 给阴影留出绘制空间，否则会被 ComposeView 裁掉（看起来"啪一下"没阴影）。
+            // 给阴影留出绘制空间，否则会被窗口裁掉（看起来"啪一下"没阴影）。
             .padding(POPUP_SHADOW_PADDING_DP.dp)
             .fillMaxWidth()
             .shadow(
@@ -117,38 +161,7 @@ fun PopupCard(
             .clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        if (fromClipboard) {
-            ClipboardBar(
-                popupId = popupId,
-                text = text,
-                autoHideSeconds = autoHideSeconds,
-                clipboardHeightDp = clipboardHeightDp,
-                onOpenText = onOpenClipboardText,
-                onSearch = { onSearchText(text) },
-                onShare = { onShareText(text) },
-                actions = actions,
-                onClose = onClose,
-            )
-        } else {
-            PickBody(
-                popupId = popupId,
-                text = text,
-                image = image,
-                ocrText = ocrText,
-                error = error,
-                recognizing = recognizing,
-                maxTextHeightDp = maxTextHeightDp,
-                onCopyText = onCopyText,
-                onSearchText = onSearchText,
-                onShareText = onShareText,
-                onOpenUrl = onOpenUrl,
-                onCopyImage = onCopyImage,
-                onSearchImage = onSearchImage,
-                onShareImage = onShareImage,
-                actions = actions,
-                onClose = onClose,
-            )
-        }
+        content()
     }
 }
 
@@ -244,10 +257,9 @@ private fun PickBody(
     onCopyText: (String) -> Unit,
     onSearchText: (String) -> Unit,
     onShareText: (String) -> Unit,
-    onOpenUrl: (String) -> Unit,
-    onCopyImage: (() -> Unit)?,
-    onSearchImage: (() -> Unit)?,
-    onShareImage: (() -> Unit)?,
+    onCopyImage: () -> Unit,
+    onSearchImage: () -> Unit,
+    onShareImage: () -> Unit,
     actions: PopupActionConfig,
     onClose: () -> Unit,
 ) {
@@ -270,9 +282,15 @@ private fun PickBody(
         TAB_IMAGE in tabs -> TAB_IMAGE
         else -> tabs.first()
     }
-    // 同一张卡片内保持用户当前 tab；OCR / 截图异步补数据时不要自动切走。
+    // 用户没手动切过 tab 时跟随 preferredTab：OCR 结果晚到时（点选先显示图片）
+    // 自动回到文字栏，而不是把用户留在裁剪图上。
+    var userPickedTab by remember(popupId) { mutableStateOf(false) }
     var pickedTab by remember(popupId) { mutableIntStateOf(preferredTab) }
-    val current = if (pickedTab in tabs) pickedTab else preferredTab
+    val current = when {
+        !userPickedTab -> preferredTab
+        pickedTab in tabs -> pickedTab
+        else -> preferredTab
+    }
     val onImage = current == TAB_IMAGE
     val currentText = when (current) {
         TAB_OCR -> ocrText.orEmpty()
@@ -296,8 +314,8 @@ private fun PickBody(
         TAB_OCR -> !ocrText.isNullOrBlank()
         else -> text.isNotBlank()
     }
-    // 持有当前文字的 TextView，点「复制」时读它有没有选中片段。
-    val textHolder = remember { SelectionHolder() }
+    // 持有当前的系统 EditText，点「复制」时读选中片段 / 用户改过的全文。
+    val textHolder = remember { TextEditorHolder() }
 
     Column(
         modifier = Modifier
@@ -328,7 +346,10 @@ private fun PickBody(
                 Spacer(Modifier.weight(1f))
                 tabs.forEachIndexed { i, t ->
                     if (i > 0) Spacer(Modifier.width(4.dp))
-                    TabChip(tabLabel(t), current == t) { pickedTab = t }
+                    TabChip(tabLabel(t), current == t) {
+                        userPickedTab = true
+                        pickedTab = t
+                    }
                 }
             }
         }
@@ -346,7 +367,7 @@ private fun PickBody(
                     .heightIn(max = maxTextHeightDp.dp)
                     .clip(MaterialTheme.shapes.medium),
             )
-            else -> SelectableText(
+            else -> SystemTextEditor(
                 text = currentText.ifBlank {
                     when {
                         // 截图 / OCR 失败：明确显示原因，而不是空白或黑图。
@@ -358,9 +379,10 @@ private fun PickBody(
                         else -> "（没有文字）"
                     }
                 },
+                // 占位文案（识别中 / 没有文字）不允许编辑，有内容时才是可编辑的系统输入框。
+                editable = hasContent,
                 holder = textHolder,
-                onOpenLink = onOpenUrl,
-                // 只给最大高度，滚动交给 BasicTextField 自己：
+                // 只给最大高度，滚动交给 EditText 自己：
                 // 这样拖动选区手柄到边缘时，文本框会跟着自动滚动。
                 modifier = Modifier
                     .fillMaxWidth()
@@ -369,52 +391,99 @@ private fun PickBody(
             )
         }
 
-        Row(
-            modifier = Modifier.padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            // 按用户配置的顺序 / 开关渲染功能按钮。
-            actions.visible.forEach { action ->
-                when (action) {
-                    PopupAction.Copy -> TextButton(enabled = hasContent && !(recognizing && current == TAB_OCR), onClick = {
-                        if (onImage) {
-                            onCopyImage?.invoke()
-                        } else {
-                            // 有选中就只复制选中的部分，没选就复制整段。
-                            val selected = textHolder.selectedText()
-                            onCopyText(selected.ifEmpty { currentText })
+        if (!onImage && textHolder.editing) {
+            // 编辑态：底部按钮换成撤销 / 重做 / 取消编辑 / 确认。
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                EditAction(LocalIcons.Undo, "撤销", textHolder.canUndo) { textHolder.undo() }
+                EditAction(LocalIcons.Redo, "重做", textHolder.canRedo) { textHolder.redo() }
+                EditAction(Icons.Rounded.Close, "取消编辑", true) { textHolder.cancelEdit() }
+                EditAction(Icons.Rounded.Check, "确认", true) { textHolder.confirmEdit() }
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                // 按用户配置的顺序 / 开关渲染功能按钮。
+                actions.visible.forEach { action ->
+                    when (action) {
+                        PopupAction.Copy -> TextButton(
+                            enabled = hasContent && !(recognizing && current == TAB_OCR),
+                            onClick = {
+                                if (onImage) {
+                                    onCopyImage()
+                                } else {
+                                    // 有选中就只复制选中的部分，没选就复制整段（含用户改过的内容）。
+                                    onCopyText(textHolder.selectedOrAll().ifEmpty { currentText })
+                                }
+                            },
+                        ) {
+                            Icon(if (onImage) LocalIcons.Image else LocalIcons.ContentCopy, null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(copyLabel)
                         }
-                    }) {
-                        Icon(if (onImage) LocalIcons.Image else LocalIcons.ContentCopy, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(copyLabel)
-                    }
 
-                    PopupAction.Search -> {
-                        val search = if (onImage) onSearchImage else ({ onSearchText(currentText) })
-                        if (search != null) {
-                            TextButton(enabled = hasContent && !(recognizing && current == TAB_OCR), onClick = search) {
-                                Icon(Icons.Rounded.Search, null)
-                                Spacer(Modifier.width(4.dp))
-                                Text(searchLabel)
-                            }
+                        PopupAction.Search -> TextButton(
+                            enabled = hasContent && !(recognizing && current == TAB_OCR),
+                            onClick = {
+                                if (onImage) {
+                                    onSearchImage()
+                                } else {
+                                    onSearchText(textHolder.currentText().ifEmpty { currentText })
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Search, null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(searchLabel)
                         }
-                    }
 
-                    PopupAction.Share -> TextButton(enabled = hasContent && !(recognizing && current == TAB_OCR), onClick = {
-                        if (onImage) onShareImage?.invoke() else onShareText(currentText)
-                    }) {
-                        Icon(Icons.Rounded.Share, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(shareLabel)
-                    }
+                        PopupAction.Share -> TextButton(
+                            enabled = hasContent && !(recognizing && current == TAB_OCR),
+                            onClick = {
+                                if (onImage) {
+                                    onShareImage()
+                                } else {
+                                    onShareText(textHolder.currentText().ifEmpty { currentText })
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Share, null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(shareLabel)
+                        }
 
-                    PopupAction.Close -> TextButton(onClick = onClose) {
-                        Icon(Icons.Rounded.Close, null)
+                        PopupAction.Close -> TextButton(onClick = onClose) {
+                            Icon(Icons.Rounded.Close, null)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/** 编辑态下的小图标按钮：撤销 / 重做 / 取消编辑 / 确认。 */
+@Composable
+private fun EditAction(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        // 和旁边的 TextButton 一致：可用时用主题主色，禁用时按内容色置灰。
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = MaterialTheme.colorScheme.primary,
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        ),
+    ) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -424,156 +493,183 @@ private fun tabLabel(tab: Int): String = when (tab) {
     else -> "文字"
 }
 
-/** 记录当前只读文本框的选中范围，好在点「复制」时取出选中的那段。 */
-private class SelectionHolder {
-    private var text: String = ""
-    private var start: Int = -1
-    private var end: Int = -1
+/**
+ * 持有当前的系统 EditText：点「复制」时读取选中片段 / 用户改过的全文，
+ * 同时把「正在编辑 / 能否撤销重做」暴露成 Compose 状态，好切换底部按钮。
+ *
+ * 撤销 / 重做自己维护一份文本快照栈（EditText 的撤销历史没有公开的查询接口，
+ * 拿不到「现在能不能撤销」），按钮因此能正确置灰。
+ */
+private class TextEditorHolder {
+    var editor: EditText? = null
 
-    fun update(value: TextFieldValue) {
-        text = value.text
-        start = value.selection.start
-        end = value.selection.end
+    /** 外部最后一次写入的原文；「取消编辑」时用它还原。 */
+    private var original: String = ""
+    private var lastCommitted: String = ""
+    private val undoStack = ArrayDeque<String>()
+    private val redoStack = ArrayDeque<String>()
+
+    var editing by mutableStateOf(false)
+    var canUndo by mutableStateOf(false)
+    var canRedo by mutableStateOf(false)
+
+    fun currentText(): String = editor?.text?.toString().orEmpty()
+
+    /** 有选中就返回选中文字，否则返回全文。 */
+    fun selectedOrAll(): String {
+        val et = editor ?: return ""
+        val t = et.text ?: return ""
+        val start = et.selectionStart
+        val end = et.selectionEnd
+        if (start in 0 until end && end <= t.length) return t.subSequence(start, end).toString()
+        return t.toString()
     }
 
-    /** 有选中就返回选中文字，否则返回空串。 */
-    fun selectedText(): String {
-        if (start < 0 || end <= start || start >= text.length) return ""
-        return text.substring(start, end.coerceAtMost(text.length))
+    /** 外部写入新内容（切 tab / 新取词 / OCR 结果）：重置编辑历史。须在 setText 之前调用。 */
+    fun setOriginal(text: String) {
+        original = text
+        lastCommitted = text
+        undoStack.clear()
+        redoStack.clear()
+        refresh()
+    }
+
+    /** 用户编辑产生的文本变化：记一条撤销快照。 */
+    fun onTextChanged(newText: String) {
+        if (newText == lastCommitted) return
+        undoStack.addLast(lastCommitted)
+        while (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
+        redoStack.clear()
+        lastCommitted = newText
+        refresh()
+    }
+
+    fun undo() {
+        val prev = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(lastCommitted)
+        apply(prev)
+    }
+
+    fun redo() {
+        val next = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(lastCommitted)
+        apply(next)
+    }
+
+    /** 保留改动，退出编辑态（回到复制 / 搜索 / 分享）。 */
+    fun confirmEdit() {
+        editor?.let {
+            hideIme(it)
+            it.clearFocus()
+        }
+        editing = false
+    }
+
+    /** 丢弃改动，还原成取词原文。 */
+    fun cancelEdit() {
+        editor?.let {
+            lastCommitted = original
+            it.setText(original)
+            it.setSelection(0)
+            hideIme(it)
+            it.clearFocus()
+        }
+        undoStack.clear()
+        redoStack.clear()
+        refresh()
+        editing = false
+    }
+
+    private fun apply(value: String) {
+        // 先更新 lastCommitted，setText 触发的 watcher 才不会把旧值再记一遍。
+        lastCommitted = value
+        editor?.setText(value)
+        editor?.setSelection(value.length)
+        refresh()
+    }
+
+    private fun refresh() {
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+    }
+
+    private companion object {
+        const val MAX_HISTORY = 100
     }
 }
 
+private fun hideIme(et: EditText) {
+    val imm = et.context.getSystemService(InputMethodManager::class.java)
+    imm?.hideSoftInputFromWindow(et.windowToken, 0)
+}
+
+private fun editorInputType(editable: Boolean): Int =
+    if (!editable) {
+        InputType.TYPE_NULL
+    } else {
+        InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    }
+
 /**
- * 可长按选中、两端带拖动柄的文字。
+ * 系统编辑控件（EditText）。
  *
- * 用只读的 BasicTextField：Compose 会自己画选中高亮和两端的拖动柄
- * （原生 TextView 挂在 overlay 窗口里不画柄），同时 selection 能从
- * TextFieldValue 里读到，点「复制」就能只复制选中的部分。
- * 高度约束和滚动由外层 Compose Column 负责。
+ * 取词结果以前用只读的 Compose 文本框画选区和拖动柄，编辑体验始终不如原生；
+ * 这里直接嵌 [EditText]：选区手柄、复制 / 全选工具条、输入法都是平台的，
+ * 取到的文字也能直接改，再点「复制」复制选中片段或整段。
+ * 高度约束和滚动由 EditText 自己负责。
  */
 @Composable
-private fun SelectableText(
+private fun SystemTextEditor(
     text: String,
-    holder: SelectionHolder,
-    onOpenLink: (String) -> Unit,
+    editable: Boolean,
+    holder: TextEditorHolder,
     modifier: Modifier = Modifier,
 ) {
-    val linkColor = MaterialTheme.colorScheme.primary
-    // 自动识别文字里的链接（http(s):// 或 www. 开头）。
-    val links = remember(text) { findLinks(text) }
-    // 文字变了（切 tab / 换内容）就重建状态，选中范围一起重置。
-    // 链接用 SpanStyle（主题色 + 下划线）高亮，随 TextFieldValue 一起渲染。
-    var value by remember(text, links, linkColor) {
-        mutableStateOf(TextFieldValue(buildLinkedText(text, links, linkColor)))
-    }
-    SideEffect { holder.update(value) }
-
-    // 最近一次排版结果，用来把点按坐标换算成字符下标，判断是否点中链接。
-    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
-
-    BasicTextField(
-        value = value,
-        onValueChange = {
-            value = it
-            holder.update(it)
-        },
-        readOnly = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(
-            color = MaterialTheme.colorScheme.onSurface,
-        ),
-        cursorBrush = SolidColor(Color.Transparent),
-        onTextLayout = { layout = it },
-        modifier = modifier.pointerInput(text) {
-            if (links.isEmpty()) return@pointerInput
-            // 只拦截「点按落在链接上」这一种手势：抬起时若命中链接，就消费掉这次
-            // 抬起（文本框不会把它当成放置光标），改为打开链接；拖动 / 长按选字
-            // （移动超过 touchSlop）则不拦截，交给文本框原本的选择逻辑。
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                var isTap = true
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                        isTap = false
-                    }
-                    if (!change.pressed) {
-                        if (isTap) {
-                            val lr = layout
-                            val link = lr?.linkAt(change.position, links)
-                            if (link != null) {
-                                onOpenLink(link.url)
-                                change.consume()
-                            }
-                        }
-                        break
-                    }
+    val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            EditText(ctx).apply {
+                background = null
+                setPadding(0, 0, 0, 0)
+                includeFontPadding = false
+                gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                isSingleLine = false
+                setTextColor(textColor)
+                textSize = 16f
+                setLineSpacing(0f, 1.2f)
+                isVerticalScrollBarEnabled = true
+                holder.editor = this
+                setOnFocusChangeListener { _, hasFocus ->
+                    holder.editing = hasFocus
                 }
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) =
+                        holder.onTextChanged(s?.toString().orEmpty())
+                })
+            }
+        },
+        update = { et ->
+            val type = editorInputType(editable)
+            if (et.inputType != type) et.inputType = type
+            if (et.isFocusable != editable) {
+                et.isFocusable = editable
+                et.isFocusableInTouchMode = editable
+            }
+            // 只在内容真的换了（切 tab / 新一次取词 / OCR 结果到达）时重置，
+            // 不覆盖用户正在编辑的文字。
+            if (et.tag != text) {
+                et.tag = text
+                holder.setOriginal(text)
+                et.setText(text)
             }
         },
     )
 }
-
-/** 文本里的一个链接：字符区间 [range] + 实际要打开的 url。 */
-private class TextLink(val range: IntRange, val url: String)
-
-/**
- * 点按位置是否真的落在某个链接的**字形包围盒**内。
- *
- * 不能用 [TextLayoutResult.getOffsetForPosition]：它只会给出"最近的字符"，
- * 点在链接右侧空白、或上下紧贴那一行时也会落到链接首尾字符上，导致误触发。
- * 这里逐个字符取包围盒做命中判定，范围就贴在链接本身，不会外扩。
- */
-private fun TextLayoutResult.linkAt(position: Offset, links: List<TextLink>): TextLink? {
-    val length = layoutInput.text.length
-    for (link in links) {
-        val start = link.range.first.coerceIn(0, (length - 1).coerceAtLeast(0))
-        val end = link.range.last.coerceIn(0, (length - 1).coerceAtLeast(0))
-        if (start > end) continue
-        for (i in start..end) {
-            val box = getBoundingBox(i)
-            if (position.x >= box.left && position.x <= box.right &&
-                position.y >= box.top && position.y <= box.bottom
-            ) {
-                return link
-            }
-        }
-    }
-    return null
-}
-
-// 识别 http(s):// 与 www. 开头的链接。捡词文本里最常见，误报低；
-// 排除空白、尖括号、引号以及 CJK 标点 / 全角区，避免把后面中文一起吞进去。
-private val LINK_REGEX = Regex(
-    """(?i)(?:https?://|www\.)[^\s<>"'\u3000-\u303F\uFF00-\uFFEF]+""",
-)
-
-private fun findLinks(text: String): List<TextLink> {
-    if (text.isEmpty()) return emptyList()
-    return LINK_REGEX.findAll(text).mapNotNull { m ->
-        // 去掉链接尾部的标点（句号、逗号、右括号等），这些通常不属于链接本体。
-        val raw = m.value.trimEnd(
-            '.', ',', ';', ':', '!', '?', ')', ']', '}', '。', '，', '；', '：', '！', '？', '、',
-        )
-        if (raw.isEmpty()) return@mapNotNull null
-        val start = m.range.first
-        val url = if (raw.startsWith("www.", ignoreCase = true)) "http://$raw" else raw
-        TextLink(start until start + raw.length, url)
-    }.toList()
-}
-
-/** 把 [text] 原样输出，并给 [links] 区间加上主题色 + 下划线样式（自动高亮）。 */
-private fun buildLinkedText(text: String, links: List<TextLink>, linkColor: Color): AnnotatedString =
-    buildAnnotatedString {
-        append(text)
-        links.forEach { link ->
-            addStyle(
-                SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
-                link.range.first,
-                link.range.last + 1,
-            )
-        }
-    }
 
 /** 复制栏专用：比 TextButton 矮很多（TextButton 有 48dp 最小触控高度）。 */
 @Composable

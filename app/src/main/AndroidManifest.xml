@@ -41,6 +41,16 @@
             android:exported="false" />
 
         <activity
+            android:name=".PickActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="io.github.minortex.floatpick.pick"
+            android:theme="@style/Theme.FloatPick.Pick"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false" />
 

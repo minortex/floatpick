@@ -2,7 +2,6 @@ package io.github.minortex.floatpick
 
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks
 import android.content.Context
@@ -10,11 +9,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.Configuration
-import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -25,7 +22,6 @@ import android.util.Log
 import android.text.TextUtils
 import android.view.Choreographer
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -35,16 +31,12 @@ import android.widget.ImageView
 import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.ComposeView
-import androidx.core.content.FileProvider
 import io.github.minortex.floatpick.ocr.OcrHardware
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 /**
@@ -59,10 +51,6 @@ class OverlayController(private val ctx: Context) {
     // 现在显式转发给构造进来的 Context，正文基本不用改。
     private fun getSystemService(name: String): Any? = ctx.getSystemService(name)
     private val resources get() = ctx.resources
-    private val cacheDir get() = ctx.cacheDir
-    private val contentResolver get() = ctx.contentResolver
-    private val packageName get() = ctx.packageName
-    private fun startActivity(intent: Intent) = ctx.startActivity(intent)
 
     private lateinit var wm: WindowManager
     private lateinit var clipboard: ClipboardManager
@@ -165,17 +153,15 @@ class OverlayController(private val ctx: Context) {
     private class PopupData(
         val id: Long,
         val text: String,
-        val fromClipboard: Boolean,
-        val image: Bitmap?,
-        val ocrText: String?,
-        /** 截图 / OCR 失败原因；非 null 时卡片显示原因文字而不是黑图 / 空白。 */
-        val error: String?,
         val autoHideSec: Int,
         val clipboardHeightDp: Int,
-        val maxTextHeightDp: Int,
-        /** OCR 兜底时先弹占位卡片：true 表示识别中，按钮禁用、显示「识别中…」。 */
-        val recognizing: Boolean,
     )
+
+    /** 取词会话号：每次取词递增，用于让 Activity 重置 tab / 选中。 */
+    private var pickSessionId = 0L
+
+    /** 已经为哪个会话拉起过 Activity，避免同一次取词的多次结果重复 startActivity。 */
+    private var pickActivitySession = -1L
 
     private var clipListenerRegistered = false
     private var lastClipText = ""
@@ -572,7 +558,7 @@ class OverlayController(private val ctx: Context) {
                             // 只是停了一下：用自动选中的整条文本，直接弹出来。
                             val hit = autoHit
                             if (hit != null && hit.text.isNotBlank()) {
-                                showPopup(hit.text, false)
+                                showTextPick(hit.text)
                             } else {
                                 // 自绘控件没有无障碍文本 -> OCR。
                                 pickAtAim()
@@ -625,7 +611,7 @@ class OverlayController(private val ctx: Context) {
                         val hit = PickAccessibilityService.get()?.nodeAt(p[0], p[1]) ?: liveHit
                         hideSelectBox()
                         if (hit != null && hit.text.isNotBlank()) {
-                            showPopup(hit.text, false)
+                            showTextPick(hit.text)
                         } else {
                             pickAtAim()
                         }
@@ -783,28 +769,18 @@ class OverlayController(private val ctx: Context) {
             return
         }
         val token = ++pickRequestId
+        val session = ++pickSessionId
         val ocrOn = ocrEnabled()
-        var pendingShown = false
         // 无障碍有文本直接用；没有(如 QQ 群名自绘 View)就截图 OCR 兜底。
         svc.pickTextAtAsync(
             x, y,
-            // 需要 OCR：先弹「识别中」占位卡片，别让用户干等。
-            onPending = {
-                pendingShown = true
-                handler.post {
-                    if (token == pickRequestId) showPopup("", false, recognizing = true)
-                }
-            },
+            // 不在这里弹对话框：Android 14 以下整屏截图会把对话框一起拍进去。
+            // 等 onShot / 最终结果回来（截图已完成）再拉起 Activity。
+            onPending = {},
             onShot = { image ->
                 handler.post {
                     if (token == pickRequestId) {
-                        showPopup(
-                            "",
-                            false,
-                            image = image,
-                            recognizing = true,
-                            newCard = false,
-                        )
+                        showPick(PickData(session, "", image = image, recognizing = true))
                     }
                 }
             },
@@ -813,9 +789,9 @@ class OverlayController(private val ctx: Context) {
                 if (token != pickRequestId) return@post
                 if (error != null) {
                     // 截图 / OCR 失败：把原因显示在卡片上，而不是给一张黑图。
-                    showPopup(text, false, image, error = error, newCard = !pendingShown)
+                    showPick(PickData(session, text, image = image, error = error))
                 } else if (text.isBlank() && image == null) {
-                    hidePopup()
+                    dismissPick(session)
                     toast(
                         when {
                             ocrOn -> "未识别到文字"
@@ -825,7 +801,7 @@ class OverlayController(private val ctx: Context) {
                     )
                 } else {
                     // OCR 场景同时带上裁剪图，卡片里可切换「文字/图片」。
-                    showPopup(text, false, image, newCard = !pendingShown)
+                    showPick(PickData(session, text, image = image))
                 }
             }
         }
@@ -838,31 +814,17 @@ class OverlayController(private val ctx: Context) {
             return
         }
         val token = ++pickRequestId
+        val session = ++pickSessionId
         val ocrOn = ocrEnabled()
-        var pendingShown = false
         var pendingA11y = ""
         svc.pickRectAsync(
             sel,
-            // 先弹卡片：文字 tab 立刻显示无障碍结果，OCR tab 显示「识别中」。
-            onPending = { a11y ->
-                pendingShown = true
-                pendingA11y = a11y
-                handler.post {
-                    if (token == pickRequestId) {
-                        showPopup(a11y, false, image = null, ocrText = "", recognizing = true)
-                    }
-                }
-            },
+            onPending = { a11y -> pendingA11y = a11y },
             onShot = { image ->
                 handler.post {
                     if (token == pickRequestId) {
-                        showPopup(
-                            pendingA11y,
-                            false,
-                            image = image,
-                            ocrText = "",
-                            recognizing = true,
-                            newCard = false,
+                        showPick(
+                            PickData(session, pendingA11y, ocrText = "", image = image, recognizing = true),
                         )
                     }
                 }
@@ -874,12 +836,12 @@ class OverlayController(private val ctx: Context) {
                 val ocrText = if (ocrOn) ocr else null
                 if (error != null) {
                     // 截图 / OCR 失败：把原因显示在卡片上，而不是给一张黑图。
-                    showPopup(a11y, false, image, ocrText, error = error, newCard = !pendingShown)
+                    showPick(PickData(session, a11y, ocrText, image, error))
                 } else if (a11y.isBlank() && ocrText.isNullOrBlank() && image == null) {
-                    hidePopup()
+                    dismissPick(session)
                     toast("框选区域内没识别到文字")
                 } else {
-                    showPopup(a11y, false, image, ocrText, newCard = !pendingShown)
+                    showPick(PickData(session, a11y, ocrText, image))
                 }
             }
         }
@@ -1166,7 +1128,7 @@ class OverlayController(private val ctx: Context) {
         if (t == lastClipText && now - lastClipShownAt < 1500L) return
         lastClipText = t
         lastClipShownAt = now
-        showPopup(t, true)
+        showClipboardPopup(t)
     }
 
     private fun readClipboard(): String {
@@ -1193,14 +1155,8 @@ class OverlayController(private val ctx: Context) {
         popupState.value = PopupData(
             id = -1L,
             text = "",
-            fromClipboard = false,
-            image = null,
-            ocrText = null,
-            error = null,
             autoHideSec = 0,
             clipboardHeightDp = 0,
-            maxTextHeightDp = 160,
-            recognizing = false,
         )
         if (!popupAttached) {
             val screen = screenRect()
@@ -1236,67 +1192,17 @@ class OverlayController(private val ctx: Context) {
                 // 每次弹出时读一次功能按钮配置（popupId 变化会重新读取）。
                 val actions = remember(data.id) { PopupActionConfig.load(ctx) }
                 FloatPickTheme {
-                    PopupCard(
+                    ClipboardCard(
                         popupId = data.id,
                         text = data.text,
-                        fromClipboard = data.fromClipboard,
-                        image = data.image?.asImageBitmap(),
-                        ocrText = data.ocrText,
-                        error = data.error,
-                        recognizing = data.recognizing,
                         autoHideSeconds = data.autoHideSec,
                         clipboardHeightDp = data.clipboardHeightDp,
-                        maxTextHeightDp = data.maxTextHeightDp,
-                        onCopyText = { value ->
-                            // 默认抑制剪贴板监听，避免"取词卡片 + 复制弹窗"叠两层；
-                            // 开关打开时就不抑制，让取词复制也弹剪贴板悬浮窗。
-                            val showClip = Prefs.pickCopyShowClipboard(ctx)
-                            if (!showClip) {
-                                suppressClipboardUntil = SystemClock.uptimeMillis() + 2500L
-                                lastClipText = value
-                                lastClipShownAt = SystemClock.uptimeMillis()
-                            }
-                            runCatching {
-                                clipboard.setPrimaryClip(ClipData.newPlainText("floatpick", value))
-                                toast("已复制")
-                            }
-                            hidePopup()
-                        },
-                        onSearchText = { value ->
-                            startActivity(Intent(Intent.ACTION_WEB_SEARCH).apply {
-                                putExtra("query", value)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                            hidePopup()
-                        },
-                        onShareText = { value ->
-                            shareText(value)
-                            hidePopup()
-                        },
-                        onOpenUrl = { url ->
-                            openUrl(url)
-                            hidePopup()
-                        },
-                        onCopyImage = {
-                            copyImageToClipboard(data.image)
-                            hidePopup()
-                        },
-                        onSearchImage = {
-                            searchImage(data.image)
-                            hidePopup()
-                        },
-                        onShareImage = {
-                            shareImage(data.image)
-                            hidePopup()
-                        },
-                        // 点剪贴板小窗里的文字：换成完整取词卡片（可滚动 / 选中 / 复制）。
-                        onOpenClipboardText = if (data.fromClipboard) {
-                            { showPopup(data.text, false) }
-                        } else {
-                            null
-                        },
+                        // 点剪贴板小窗里的文字：打开取词 Activity（可滚动 / 选中 / 复制）。
+                        onOpenText = { openPick(data.text) },
+                        onSearch = { ctx.webSearch(data.text) },
+                        onShare = { ctx.shareText(data.text) },
                         actions = actions,
-                        onClose = { dismissPopup() },
+                        onClose = { hidePopup() },
                     )
                 }
             }
@@ -1306,40 +1212,16 @@ class OverlayController(private val ctx: Context) {
             setViewTreeViewModelStoreOwner(overlayOwner)
             setViewTreeSavedStateRegistryOwner(overlayOwner)
             addView(cv)
-            // 取词卡片"点空白关闭"；复制栏只在倒计时期间接住卡片外的触摸并关闭，
-            // 没开倒计时时窗口外触摸直接穿透。
-            setOnKeyListener { _, keyCode, ev ->
-                if (keyCode == KeyEvent.KEYCODE_BACK && ev.action == KeyEvent.ACTION_UP &&
-                    popupState.value?.fromClipboard == false
-                ) {
-                    dismissPopup()
-                    true
-                } else {
-                    false
-                }
-            }
+            // 复制栏只在倒计时期间接住卡片外的触摸并关闭；没开倒计时时窗口外触摸直接穿透。
             setOnTouchListener { _, ev ->
                 val data = popupState.value ?: return@setOnTouchListener false
                 if (ev.actionMasked != MotionEvent.ACTION_DOWN) return@setOnTouchListener false
-                // 复制栏倒计时期间窗口铺满全屏，能走到根视图的触摸必然落在卡片外 → 直接关闭。
-                // 没开倒计时时窗口只有卡片大小，窗口外触摸穿透给下层 App，卡内触摸由 Compose 消费。
-                if (data.fromClipboard) {
-                    if (data.autoHideSec > 0) {
-                        dismissPopup()
-                        true
-                    } else {
-                        false
-                    }
+                // 倒计时期间窗口铺满全屏，能走到根视图的触摸必然落在卡片外 → 直接关闭。
+                if (data.autoHideSec > 0) {
+                    hidePopup()
+                    true
                 } else {
-                    val c = popupCard
-                    val inside = c != null && ev.x >= c.left && ev.x <= c.right &&
-                            ev.y >= c.top && ev.y <= c.bottom
-                    if (!inside) {
-                        dismissPopup()
-                        true
-                    } else {
-                        false
-                    }
+                    false
                 }
             }
         }
@@ -1347,104 +1229,69 @@ class OverlayController(private val ctx: Context) {
         popupCard = cv
     }
 
-    private fun showPopup(
-        text: String,
-        fromClipboard: Boolean,
-        image: Bitmap? = null,
-        ocrText: String? = null,
-        error: String? = null,
-        recognizing: Boolean = false,
-        newCard: Boolean = true,
-    ) {
+    /**
+     * 剪贴板条：悬浮窗显示，不抢焦点、不打断输入法。
+     * 取词结果走独立的 [PickActivity]。
+     */
+    private fun showClipboardPopup(text: String) {
         val autoHideSec = Prefs.clipboardAutoHideSec(ctx).coerceIn(0, 60)
         val clipboardHeightDp = Prefs.clipboardHeightDp(ctx).coerceIn(0, 24)
-        // 取词卡片文字区最大高度：取设置值，同时不超过屏幕高度的 60%，保证卡片不会顶出屏幕。
-        val screen = screenRect()
-        val density = resources.displayMetrics.density
-        val maxTextHeightDp = Prefs.popupMaxHeightDp(ctx)
-            .coerceIn(120, 800)
-            .coerceAtMost((screen.height() * 0.6f / density).toInt().coerceAtLeast(120))
 
         ensurePopupHost()
         val root = popup ?: return
         val cv = popupCard ?: return
 
-        // 取词卡片：窗口铺满全屏，点空白处=关闭。
-        // 复制栏：没开倒计时时窗口只覆盖卡片本身，配合 FLAG_NOT_TOUCH_MODAL 让卡片外的触摸
+        // 没开倒计时时窗口只覆盖卡片本身，配合 FLAG_NOT_TOUCH_MODAL 让卡片外的触摸
         // 直接落到下面的 App / 输入法，复制过程中不会被打断；
         // 开了倒计时则窗口铺满全屏，卡片外的触摸用来立即关闭弹窗。
         val bottomInset = dp(16) // 底部留给 home 手势
+        val screen = screenRect()
         val windowW = screen.width()
         val pad = dp(POPUP_SHADOW_PADDING_DP)
-        val pct = (if (fromClipboard) {
-            Prefs.clipboardWidthPct(ctx)
-        } else {
-            Prefs.popupWidthPct(ctx)
-        }).coerceIn(40, 100)
+        val pct = Prefs.clipboardWidthPct(ctx).coerceIn(40, 100)
         // 直接按屏宽百分比：100% = 顶到屏幕两端（此时左右没有空间画阴影，越窄阴影越明显）。
         val cardW = (windowW * pct / 100).coerceIn(dp(200), windowW)
         val contentW = cardW + pad * 2
         // 让可见卡片(扣掉给阴影预留的 padding)顶到状态栏下沿。
         val cardTopY = maxOf(0, statusBarHeight() - pad)
-        val catchOutside = fromClipboard && autoHideSec > 0
+        val catchOutside = autoHideSec > 0
 
-        val cardLp = when {
-            catchOutside -> FrameLayout.LayoutParams(contentW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+        val cardLp = if (catchOutside) {
+            FrameLayout.LayoutParams(contentW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
                 // 窗口铺满全屏，用边距把卡片摆回原来贴顶居中的位置。
                 leftMargin = (windowW - contentW) / 2
                 topMargin = cardTopY
             }
-            fromClipboard -> FrameLayout.LayoutParams(
+        } else {
+            FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
             )
-            else -> FrameLayout.LayoutParams(contentW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER // 取词弹窗始终垂直居中
-            }
         }
-        // 复制栏不抢焦点（否则正在输入的输入法会被折叠）；取词卡片才需要焦点，好让返回键能关。
-        root.isFocusable = !fromClipboard
-        root.isFocusableInTouchMode = !fromClipboard
+        // 复制栏不抢焦点（否则正在输入的输入法会被折叠）。
+        root.isFocusable = false
+        root.isFocusableInTouchMode = false
         cv.layoutParams = cardLp
 
-        val lp = if (fromClipboard) {
-            // 倒计时期间铺满全屏接住卡片外的触摸；否则只覆盖卡片（宽度=卡片+阴影 padding，高度 wrap）。
-            overlayParams(
-                if (catchOutside) windowW else contentW,
-                if (catchOutside) screen.height() - bottomInset else FrameLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = if (catchOutside) 0 else (windowW - contentW) / 2
-                y = if (catchOutside) 0 else cardTopY
-                // 弹窗用普通应用 overlay，且不盖手势条 → 边缘返回手势仍然归系统。
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                }
-                // 保留 overlayParams 里的 FLAG_NOT_FOCUSABLE：
-                // 复制栏不成为焦点窗口，输入法键盘不会被折叠。
-                // 保留 FLAG_NOT_TOUCH_MODAL：没开倒计时时卡片外的触摸落到下面的 App / 输入法。
+        val lp = overlayParams(
+            if (catchOutside) windowW else contentW,
+            if (catchOutside) screen.height() - bottomInset else FrameLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = if (catchOutside) 0 else (windowW - contentW) / 2
+            y = if (catchOutside) 0 else cardTopY
+            // 弹窗用普通应用 overlay，且不盖手势条 → 边缘返回手势仍然归系统。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             }
-        } else {
-            // 取词卡片：铺满全屏，点空白处关闭。
-            overlayParams(windowW, screen.height() - bottomInset).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = 0
-                y = 0
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                }
-                // 拿焦点（返回键能关），保持模态（点空白被本窗口接住）。
-                flags = flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-                flags = flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
-            }
+            // 保留 overlayParams 里的 FLAG_NOT_FOCUSABLE：
+            // 复制栏不成为焦点窗口，输入法键盘不会被折叠。
+            // 保留 FLAG_NOT_TOUCH_MODAL：没开倒计时时卡片外的触摸落到下面的 App / 输入法。
         }
         popupLp = lp
         // 更新内容状态（复用 composition，只重组变化的部分）。
-        if (newCard) popupId += 1
-        popupState.value = PopupData(
-            popupId, text, fromClipboard, image, ocrText, error, autoHideSec, clipboardHeightDp, maxTextHeightDp,
-            recognizing,
-        )
+        popupId += 1
+        popupState.value = PopupData(popupId, text, autoHideSec, clipboardHeightDp)
         runCatching {
             // 弹窗必须用普通服务的 WindowManager 挂（应用 overlay 层），
             // 用无障碍 WM 会落到无障碍图层、盖住系统返回手势。
@@ -1455,109 +1302,74 @@ class OverlayController(private val ctx: Context) {
                 popupAttached = true
             }
             root.visibility = View.VISIBLE
-            if (!fromClipboard) root.requestFocus()
         }.onFailure {
-            Log.w("FloatPick", "showPopup failed", it)
+            Log.w("FloatPick", "showClipboardPopup failed", it)
         }
     }
 
-    // ------------------------------------------------------------------ 图片动作
+    // ------------------------------------------------------------------ 取词 Activity
 
-    /** 把裁剪图写到 cache/share，换成可复制 / 分享 / 搜图的 content:// URI。 */
-    private fun imageUri(bmp: Bitmap): Uri? = runCatching {
-        val dir = File(cacheDir, "share").apply { mkdirs() }
-        // 顺手清掉旧文件，避免 cache 越堆越多（保留最近 8 张，正在分享的那张不受影响）。
-        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { it.delete() }
-        val f = File(dir, "floatpick_${System.currentTimeMillis()}.png")
-        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        FileProvider.getUriForFile(ctx, "$packageName.fileprovider", f)
-    }.getOrNull()
-
-    private fun copyImageToClipboard(bmp: Bitmap?) {
-        val uri = bmp?.let { imageUri(it) }
-        if (uri == null) {
-            toast("复制图片失败")
-            return
-        }
-        // 我们刚把图片放进剪贴板，别让剪贴板监听再弹一次文字卡片。
-        suppressClipboardUntil = SystemClock.uptimeMillis() + 2500L
-        runCatching {
-            clipboard.setPrimaryClip(ClipData.newUri(contentResolver, "floatpick", uri))
-            toast("已复制图片")
-        }.onFailure { toast("复制图片失败") }
+    /** 无障碍直接取到文本：立刻开取词 Activity。 */
+    private fun showTextPick(text: String) {
+        // 作废进行中的截图 / OCR，避免旧结果回来盖掉这一次。
+        pickRequestId++
+        showPick(PickData(++pickSessionId, text))
     }
 
-    private fun shareText(text: String) {
-        runCatching {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, text)
-            }
-            startActivity(Intent.createChooser(send, null).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }
-    }
-
-    /** 打开取词卡片里点中的链接（交给系统浏览器 / 默认浏览器处理）。 */
-    private fun openUrl(url: String) {
-        runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }.onFailure { toast("无法打开链接") }
-    }
-
-    private fun shareImage(bmp: Bitmap?) {
-        val uri = bmp?.let { imageUri(it) }
-        if (uri == null) {
-            toast("分享图片失败")
-            return
-        }
-        runCatching {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(send, null).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            })
-        }.onFailure { toast("分享图片失败") }
+    /** 点剪贴板条展开成完整取词卡片。 */
+    private fun openPick(text: String) {
+        hidePopup()
+        showTextPick(text)
     }
 
     /**
-     * 以图搜图：优先交给 Google 应用（Lens 识图），
-     * 没有 Google 应用时退回系统分享面板，让淘宝 / 百度等识图应用接手。
+     * 把结果交给 [PickActivity]。首次数据到来时拉起 Activity，
+     * 之后的结果（截图 / OCR 完成）只更新内容，不重复启动。
+     *
+     * 注意：只在拿到截图或最终结果后才调用，必须等截图完成再显示对话框 ——
+     * Android 14 以下是整屏截图，提前弹出的对话框会被拍进自己截的图里。
      */
-    private fun searchImage(bmp: Bitmap?) {
-        val uri = bmp?.let { imageUri(it) }
-        if (uri == null) {
-            toast("搜图失败")
-            return
+    private fun showPick(data: PickData) {
+        PickPopupState.data.value = data
+        if (pickActivitySession == data.sessionId) return
+        val launched = runCatching {
+            ctx.startActivity(
+                Intent(ctx, PickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            true
+        }.getOrDefault(false)
+        if (launched) {
+            pickActivitySession = data.sessionId
+        } else {
+            toast("无法打开取词窗口")
         }
-        val lens = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            setPackage("com.google.android.googlequicksearchbox")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val launched = runCatching { startActivity(lens); true }.getOrDefault(false)
-        if (!launched) {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            runCatching {
-                startActivity(Intent.createChooser(send, "选择识图应用").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                })
-            }.onFailure { toast("搜图失败") }
-        }
+    }
+
+    /** 用户关掉取词 Activity：作废进行中的截图 / OCR。 */
+    fun dismissPick(sessionId: Long) {
+        if (PickPopupState.data.value?.sessionId != sessionId) return
+        pickRequestId++
+        PickPopupState.data.value = null
+        pickActivitySession = -1L
+    }
+
+    /** 取词 Activity 在前台：收起悬浮球，免得它盖在对话框上（overlay 层级永远在 Activity 之上）。 */
+    fun hideBallForPick() = hideBall()
+
+    /** 取词 Activity 关掉后按原位置挂回悬浮球。 */
+    fun restoreBallAfterPick() = ensureBall()
+
+    /** 取词卡片里复制了文字：按设置决定要不要再弹剪贴板条。 */
+    fun noteOwnClipboardCopy(text: String) {
+        if (Prefs.pickCopyShowClipboard(ctx)) return
+        suppressClipboardUntil = SystemClock.uptimeMillis() + 2500L
+        lastClipText = text
+        lastClipShownAt = SystemClock.uptimeMillis()
+    }
+
+    /** 取词卡片里复制了图片：别让剪贴板监听再弹一次文字卡片。 */
+    fun noteOwnClipboardImageCopy() {
+        suppressClipboardUntil = SystemClock.uptimeMillis() + 2500L
     }
 
     /** 用户开关是否打开（不代表当前硬件支持）。 */
@@ -1568,12 +1380,6 @@ class OverlayController(private val ctx: Context) {
      * 硬件不支持时即便开关开着也要降级，避免加载引擎把进程搞崩。
      */
     private fun ocrEnabled(): Boolean = ocrPrefEnabled() && OcrHardware.isSupported()
-
-    /** 用户主动关闭卡片：作废进行中的 OCR 请求，避免结果回来又把卡片弹出来。 */
-    private fun dismissPopup() {
-        pickRequestId++
-        hidePopup()
-    }
 
     private fun hidePopup() {
         val root = popup ?: return
@@ -1586,9 +1392,11 @@ class OverlayController(private val ctx: Context) {
         runCatching { wm.updateViewLayout(root, lp) }
     }
 
-    /** 服务断开时真正移除弹窗窗口。 */
+    /** 服务断开时真正移除弹窗窗口，并让还开着的取词 Activity 退出。 */
     private fun destroyPopup() {
         popupState.value = null
+        PickPopupState.data.value = null
+        pickActivitySession = -1L
         popup?.let { runCatching { wm.removeView(it) } }
         popup = null
         popupLp = null
