@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -66,7 +65,7 @@ val htpArchs = listOf("v68", "v69", "v73", "v75", "v79", "v81")
 android {
     namespace = "io.github.minortex.floatpick"
     compileSdk = 36
-    ndkVersion = "27.0.12077973"
+    ndkVersion = "29.0.13599879"
 
     defaultConfig {
         applicationId = "io.github.minortex.floatpick"
@@ -143,10 +142,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {

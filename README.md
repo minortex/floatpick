@@ -80,10 +80,6 @@ QAIRT_SDK_ROOT=/path/to/qairt/2.47.0.260601 tools/qnn/install_models.sh
 > QNN 运行库（`libQnnHtp.so` / `libQnnSystem.so` / 各架构 Stub+Skel）由 Maven
 > AAR 提供，Gradle 会在每个 flavor 里只保留对应架构的那一对 Stub/Skel。
 
-（用 `--offline` 是因为本机 `~/.gradle` 已有 AGP 8.11.1 / Gradle 8.13 缓存；
-首次拉取 `qnn-runtime` AAR 时需要联网一次。）
-
-
 </details>
 
 ## 许可

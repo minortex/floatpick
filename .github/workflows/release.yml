@@ -43,7 +43,7 @@ jobs:
           packages: platform-tools
 
       - name: Install Android SDK packages
-        run: sdkmanager --install "platforms;android-36" "ndk;27.0.12077973" "cmake;3.22.1" "build-tools;36.0.0"
+        run: sdkmanager --install "platforms;android-36" "ndk;29.0.13599879" "cmake;3.22.1" "build-tools;36.0.0"
 
       - name: Compute version
         shell: bash
