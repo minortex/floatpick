@@ -1,5 +1,7 @@
 package io.github.minortex.floatpick
 
+import android.content.Context
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -632,6 +634,32 @@ private fun editorInputType(editable: Boolean): Int =
     }
 
 /**
+ * 拖选文字时补上系统的 [HapticFeedbackConstants.TEXT_HANDLE_MOVE] 触感。
+ *
+ * HyperOS 把这个功能的总开关 `config_enableHapticTextHandle` 设成了 false，
+ * 原生 EditText 不会自己发；这里监听选区变化，节流后手动触发。
+ * 光标移动（空选区）不触发，只在真正有选中范围时振动。
+ */
+private class HapticEditText(context: Context) : EditText(context) {
+    private var lastHapticAt = 0L
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        // 拖手柄 / 长按选词时选区非空；点一下只移动光标，不振动。
+        if (selStart == selEnd) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastHapticAt < HAPTIC_INTERVAL_MS) return
+        lastHapticAt = now
+        performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+    }
+
+    private companion object {
+        /** 约 30 次/秒：跟手，但不至于把振动连成一片。 */
+        const val HAPTIC_INTERVAL_MS = 30L
+    }
+}
+
+/**
  * 系统编辑控件（EditText）。
  *
  * 取词结果以前用只读的 Compose 文本框画选区和拖动柄，编辑体验始终不如原生；
@@ -650,7 +678,7 @@ private fun SystemTextEditor(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            EditText(ctx).apply {
+            HapticEditText(ctx).apply {
                 background = null
                 setPadding(0, 0, 0, 0)
                 includeFontPadding = false
