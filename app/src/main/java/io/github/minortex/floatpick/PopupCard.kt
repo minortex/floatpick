@@ -1,12 +1,16 @@
 package io.github.minortex.floatpick
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
+import android.view.textclassifier.TextClassifier
 import android.widget.EditText
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 /** 卡片外围留给阴影的 padding(dp)，OverlayController 需要按它算窗口大小。 */
 const val POPUP_SHADOW_PADDING_DP = 26
@@ -445,7 +450,8 @@ private fun PickBody(
                                 if (onImage) {
                                     onSearchImage()
                                 } else {
-                                    onSearchText(textHolder.currentText().ifEmpty { currentText })
+                                    // 有选中就搜选中的部分，没选就搜整段（含用户改过的内容）。
+                                    onSearchText(textHolder.selectedOrAll().ifEmpty { currentText })
                                 }
                             },
                         ) {
@@ -461,7 +467,8 @@ private fun PickBody(
                                 if (onImage) {
                                     onShareImage()
                                 } else {
-                                    onShareText(textHolder.currentText().ifEmpty { currentText })
+                                    // 有选中就分享选中的部分，没选就分享整段（含用户改过的内容）。
+                                    onShareText(textHolder.selectedOrAll().ifEmpty { currentText })
                                 }
                             },
                         ) {
@@ -558,6 +565,8 @@ private class TextEditorHolder {
     /** 用户编辑产生的文本变化：记一条撤销快照。 */
     fun onTextChanged(newText: String) {
         if (newText == lastCommitted) return
+        // 文字真的变了才进入编辑态（例如用系统工具条粘贴 / 硬件键盘输入）。
+        editing = true
         undoStack.addLast(lastCommitted)
         while (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
         redoStack.clear()
@@ -634,14 +643,78 @@ private fun editorInputType(editable: Boolean): Int =
     }
 
 /**
- * 拖选文字时补上系统的 [HapticFeedbackConstants.TEXT_HANDLE_MOVE] 触感。
- *
- * HyperOS 把这个功能的总开关 `config_enableHapticTextHandle` 设成了 false，
- * 原生 EditText 不会自己发；这里监听选区变化，节流后手动触发。
- * 光标移动（空选区）不触发，只在真正有选中范围时振动。
+ * 取词卡片自己的 EditText：长按只选字（不弹输入法），单击才弹输入法；
+ * 关掉系统智能选择；拖选时补上系统的手柄振动。
  */
-private class HapticEditText(context: Context) : EditText(context) {
+private class PickEditText(context: Context) : EditText(context) {
+    /** 用户单击文字、准备输入时回调：只有这时才进入编辑态（长按选字不算）。 */
+    var onStartEditing: (() -> Unit)? = null
+
     private var lastHapticAt = 0L
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downAt = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var tapCandidate = false
+
+    init {
+        // 关掉系统智能选择（TextClassifier）。默认情况下长按选词后，Editor 会先把
+        // 选中文字丢给 TextClassifier 异步做分词 / 实体识别（超时 200ms，首次初始化
+        // 500ms，慢的机型更久），拿到结果才创建 ActionMode 和悬浮工具条——表现就是
+        // 选完要等一会菜单才弹出来；识别出的「智能动作」还会按内容增删菜单项（打电话 /
+        // 地图 / 翻译…），于是每次菜单的顺序 / 数量都不一样。
+        // NO_OP 让 Editor 走同步路径：选完立刻弹菜单，菜单固定为系统自带的
+        // 剪切 / 复制 / 粘贴 / 分享 / 全选（顺序由系统的 order 值固定）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            setTextClassifier(TextClassifier.NO_OP)
+        }
+        // 原生 EditText 在获得焦点时会弹输入法：长按选词（Editor.startActionModeInternal）
+        // 和单击抬手（TextView.onTouchEvent）都会触发，所以长按也在弹。关掉这个自动行为，
+        // 长按就只拉选区；单击由下面的 onTouchEvent 显式弹键盘。
+        showSoftInputOnFocus = false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        // 先交给 EditText 处理（放光标 / 长按选词 / 滚动），再判断这是不是一次单击。
+        val handled = super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downAt = event.eventTime
+                downX = event.x
+                downY = event.y
+                tapCandidate = true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> tapCandidate = false
+            MotionEvent.ACTION_MOVE -> {
+                if (tapCandidate &&
+                    (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)
+                ) {
+                    tapCandidate = false
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                // 超过长按阈值才抬手的情况（长按选词）不算单击；短按才弹输入法。
+                val elapsed = event.eventTime - downAt
+                if (tapCandidate && elapsed in 0L until ViewConfiguration.getLongPressTimeout().toLong()) {
+                    showIme()
+                }
+                tapCandidate = false
+            }
+            MotionEvent.ACTION_CANCEL -> tapCandidate = false
+        }
+        return handled
+    }
+
+    private fun showIme() {
+        if (!isFocused) requestFocus()
+        if (!isFocused) return
+        onStartEditing?.invoke()
+        val imm = context.getSystemService(InputMethodManager::class.java) ?: return
+        // 和 TextView 自己弹键盘前的处理一致：先告诉 IME 这是一次点击。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) imm.viewClicked(this)
+        imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
@@ -678,7 +751,7 @@ private fun SystemTextEditor(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            HapticEditText(ctx).apply {
+            PickEditText(ctx).apply {
                 background = null
                 setPadding(0, 0, 0, 0)
                 includeFontPadding = false
@@ -689,9 +762,9 @@ private fun SystemTextEditor(
                 setLineSpacing(0f, 1.2f)
                 isVerticalScrollBarEnabled = true
                 holder.editor = this
-                setOnFocusChangeListener { _, hasFocus ->
-                    holder.editing = hasFocus
-                }
+                // 编辑态由“点击要输入 / 文字被改”驱动，而不是 focus：
+                // 长按选字也会 focus，但只应出选区，底部仍是复制 / 搜索 / 分享。
+                onStartEditing = { holder.editing = true }
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
